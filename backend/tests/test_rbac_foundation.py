@@ -73,6 +73,19 @@ class RbacFoundationTests(unittest.TestCase):
     def tearDown(self) -> None:
         app.dependency_overrides.clear()
 
+        # The session is created in setUp and reused by the test body. Without
+        # an explicit rollback and close here, its connection stays parked in the
+        # engine pool holding a read transaction, and a later TRUNCATE in another
+        # module blocks on it indefinitely.
+        try:
+            self.db.rollback()
+        except Exception:
+            pass
+        try:
+            self.db.close()
+        except Exception:
+            pass
+
     def _clear_test_data(self) -> None:
         self.db.execute(
             text(

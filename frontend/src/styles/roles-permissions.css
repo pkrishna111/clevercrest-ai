@@ -1,0 +1,128 @@
+/* Roles & Permissions — DESIGN.md §12 (editorial table), §11 (inputs),
+   §10 (buttons), §13 (status), §29-30 (responsive). Existing tokens only. */
+
+.roles-permissions-page{max-width:70rem}
+.roles-permissions-header{max-width:48rem;margin-bottom:var(--space-6)}
+.roles-permissions-title{max-width:40rem;margin-top:var(--space-3);font-size:clamp(2rem,4vw,2.5rem);font-weight:600;letter-spacing:-.02em;line-height:var(--line-height-page-title)}
+.roles-permissions-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
+.roles-permissions-state{max-width:38rem;color:var(--color-muted);font-size:1rem;line-height:1.6}
+.roles-permissions-state-error{max-width:38rem;padding:var(--space-5);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-card);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.roles-permissions-state-error .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
+.roles-permissions-state-error p:last-child{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+
+/* Row selection needs a token-level treatment: the brand tint reads as
+   "current selection" without introducing a new colour. */
+.roles-permissions-table tbody tr.is-selected{background:color-mix(in srgb,var(--color-brand-soft) 26%,transparent)}
+
+.roles-permissions-controls{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);flex-wrap:wrap;margin-bottom:var(--space-4)}
+.roles-permissions-summary{margin:0}
+.roles-permissions-action{color:var(--color-brand-strong);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.04em;background:none;border:0;padding:0;cursor:pointer}
+.roles-permissions-action:hover{text-decoration:underline}
+.roles-permissions-action:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.roles-permissions-cell-name{color:var(--color-ink);font-weight:600}
+.roles-permissions-cell-empty{color:var(--color-muted)}
+.roles-permissions-cell-action{text-align:right}
+.roles-permissions-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+.roles-permissions-empty{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
+.roles-permissions-empty p{margin-top:0!important;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
+.roles-permissions-footnote{max-width:44rem;margin-top:var(--space-6);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+
+/* System / custom chips — declared locally, following the settings.css
+   precedent for feature-specific status variants. */
+.status-chip-system{color:var(--color-sage);background:color-mix(in srgb,var(--color-sage) 14%,transparent);border-color:color-mix(in srgb,var(--color-sage) 30%,transparent)}
+.status-chip-custom{color:var(--color-muted);background:var(--color-surface-muted);border-color:var(--color-border)}
+
+/* Result notice — the inline substitute for a toast, matching the
+   upload-simulation and approval-review notice pattern. */
+.roles-permissions-notice{max-width:44rem;margin-bottom:var(--space-5);padding:var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-button);background:var(--color-surface-muted)}
+.roles-permissions-notice .eyebrow{margin:0 0 var(--space-2)}
+.roles-permissions-notice p:last-child{margin-top:0;color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.roles-permissions-notice-success{border-color:color-mix(in srgb,var(--color-success) 40%,var(--color-border));background:color-mix(in srgb,var(--color-success) 8%,var(--color-surface))}
+.roles-permissions-notice-success .eyebrow{color:var(--color-success)}
+.roles-permissions-notice-error{border-color:color-mix(in srgb,var(--color-critical) 40%,var(--color-border));background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.roles-permissions-notice-error .eyebrow{color:var(--color-critical)}
+.roles-permissions-notice-inline{margin-top:var(--space-3);color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
+
+/* Detail panel */
+.roles-permissions-panel{margin-top:var(--space-6);padding:var(--space-6)}
+.roles-permissions-facts{display:grid;gap:var(--space-3);margin:var(--space-5) 0 0;padding-top:var(--space-5);border-top:1px solid var(--color-border)}
+.roles-permissions-facts>div{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-4)}
+.roles-permissions-facts dt{color:var(--color-muted);font-size:var(--font-size-metadata)}
+.roles-permissions-facts dd{min-width:0;margin:0;color:var(--color-ink);font-size:var(--font-size-body);font-weight:600;overflow-wrap:anywhere;text-align:right}
+.roles-permissions-panel-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-4);margin-top:var(--space-5)}
+
+.roles-permissions-confirm{margin-top:var(--space-5);padding:var(--space-4);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-button);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.roles-permissions-confirm .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
+.roles-permissions-confirm p:last-child{margin-top:0;color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.roles-permissions-confirm-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3);margin-top:var(--space-4)}
+
+/* Editor */
+.roles-permissions-editor{margin-top:var(--space-5)}
+.roles-permissions-editor-fields{display:grid;gap:var(--space-5)}
+.roles-permissions-field{display:grid;gap:var(--space-2)}
+.roles-permissions-label{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
+.roles-permissions-optional{color:var(--color-muted);font-weight:400}
+.roles-permissions-hint{color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+.roles-permissions-field-error{color:var(--color-clay);font-size:var(--font-size-metadata);font-weight:500;line-height:1.5}
+.roles-permissions-input,.roles-permissions-textarea{width:100%;padding:0 var(--space-3);border:1px solid var(--color-border);border-radius:.5625rem;color:var(--color-text);background:var(--color-surface)}
+.roles-permissions-input{min-height:2.875rem}
+.roles-permissions-textarea{min-height:6rem;padding:var(--space-3);line-height:1.55;resize:vertical}
+.roles-permissions-input:hover,.roles-permissions-textarea:hover{border-color:var(--color-sage)}
+.roles-permissions-input:focus,.roles-permissions-textarea:focus{border-color:var(--color-brand);outline:2px solid color-mix(in srgb,var(--color-focus) 28%,transparent);outline-offset:1px}
+.roles-permissions-input:disabled,.roles-permissions-textarea:disabled{cursor:not-allowed;opacity:.7}
+.roles-permissions-input[aria-invalid='true'],.roles-permissions-textarea[aria-invalid='true']{border-color:var(--color-clay)}
+.roles-permissions-editor-matrix{margin-top:var(--space-6);padding-top:var(--space-5);border-top:1px solid var(--color-border)}
+.roles-permissions-selection-count{margin:0 0 var(--space-3);color:var(--color-muted);font-size:var(--font-size-metadata)}
+.roles-permissions-editor-actions{display:flex;align-items:center;gap:var(--space-4);margin-top:var(--space-6);padding-top:var(--space-5);border-top:1px solid var(--color-border)}
+.roles-permissions-submit-note{flex:1;min-width:0;margin-top:0!important;color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+
+/* Permission matrix — grouped by resource, checkbox driven. */
+.roles-permissions-matrix{margin:0;padding:0;border:0}
+.roles-permissions-matrix:disabled .roles-permission-checkbox{opacity:.7}
+.roles-permissions-matrix-legend{padding:0;color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
+.roles-permissions-group{margin-top:var(--space-5)}
+.roles-permissions-group-label{margin:0 0 var(--space-2);color:var(--color-clay);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.roles-permissions-group-items{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+.roles-permission{display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-button);background:var(--color-surface)}
+.roles-permission:hover{border-color:var(--color-sage)}
+.roles-permission-checkbox{flex:none;width:1rem;height:1rem;margin:.125rem 0 0;accent-color:var(--color-brand)}
+.roles-permission-checkbox:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.roles-permission-body{min-width:0}
+.roles-permission-label{display:grid;gap:.125rem;cursor:pointer}
+.roles-permission-matrix:disabled .roles-permission-label{cursor:not-allowed}
+.roles-permission-action{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
+.roles-permission-name{color:var(--color-muted);font-family:var(--font-sans);font-size:var(--font-size-metadata);overflow-wrap:anywhere}
+.roles-permission-hint{margin:var(--space-1) 0 0;color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+.roles-permissions-matrix-empty{color:var(--color-muted);font-size:var(--font-size-body)}
+
+/* Buttons (§10) */
+.roles-permissions-button-primary,.roles-permissions-button-secondary,.roles-permissions-button-danger{min-height:2.5rem;padding:0 var(--space-4);border-radius:var(--radius-button);font-size:var(--font-size-body);font-weight:600}
+.roles-permissions-button-primary{min-height:2.875rem;padding:0 var(--space-5);border:1px solid var(--color-brand);background:var(--color-brand);color:var(--color-surface)}
+.roles-permissions-button-primary:hover:not(:disabled){background:var(--color-brand-strong)}
+.roles-permissions-button-primary:disabled{cursor:not-allowed;opacity:.55}
+.roles-permissions-button-secondary{border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text)}
+.roles-permissions-button-secondary:hover{border-color:var(--color-brand)}
+.roles-permissions-button-danger{border:1px solid color-mix(in srgb,var(--color-critical) 56%,var(--color-border));background:var(--color-surface);color:var(--color-critical)}
+.roles-permissions-button-danger:hover{background:color-mix(in srgb,var(--color-critical) 10%,var(--color-surface))}
+
+@media(max-width:760px){
+  .roles-permissions-page{max-width:none}
+  .roles-permissions-controls{align-items:flex-start;flex-direction:column;gap:var(--space-2)}
+  .roles-permissions-controls .roles-permissions-button-primary{width:100%}
+  .roles-permissions-table,.roles-permissions-table tbody,.roles-permissions-table tr,.roles-permissions-table td{display:block;width:100%}
+  .roles-permissions-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  .roles-permissions-table tbody tr{padding:var(--space-4) 0;border-bottom:1px solid var(--color-border)}
+  .roles-permissions-table tbody tr:last-child{border-bottom:0}
+  .roles-permissions-table td,.roles-permissions-table td:first-child,.roles-permissions-table td:last-child{padding:var(--space-1) 0;border-bottom:0}
+  .roles-permissions-table td::before{content:attr(data-label);display:block;margin-bottom:.125rem;color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+  .roles-permissions-table tbody tr:hover,.roles-permissions-table tbody tr.is-selected{background:none}
+  .roles-permissions-cell-action{text-align:left}
+  .roles-permissions-panel{padding:var(--space-5)}
+  .roles-permissions-facts>div{flex-direction:column;gap:var(--space-1)}
+  .roles-permissions-facts dd{text-align:left}
+  .roles-permissions-panel-actions,.roles-permissions-confirm-actions,.roles-permissions-editor-actions{flex-direction:column;align-items:stretch;gap:var(--space-3)}
+  .roles-permissions-button-primary,.roles-permissions-button-danger,.roles-permissions-button-secondary{width:100%}
+  .roles-permissions-submit-note{flex:none}
+  .roles-permissions-group-items{grid-template-columns:1fr}
+}

@@ -1,4 +1,10 @@
 import { routePaths } from '../router/routes'
+import {
+  getOrganizations,
+  resolveActiveOrganization,
+} from '../../features/roles-permissions/rolesPermissionsApi'
+import { getCollections } from '../collections/collectionsApi'
+import { getDocuments } from '../documents/documentsApi'
 
 export type ActivityStatus =
   | 'approved'
@@ -229,11 +235,42 @@ const mockProcessing: DashboardOperationalItem[] = [
 
 export async function getDashboardOverview(): Promise<GetDashboardOverviewResult> {
   try {
-    await new Promise((resolve) => setTimeout(resolve, 220))
+    let orgName = 'CleverCrest'
+    let docCount = 0
+    let collectionCount = 0
+
+    const orgsRes = await getOrganizations()
+    if (orgsRes.kind === 'success' && orgsRes.organizations.length > 0) {
+      const activeOrg = resolveActiveOrganization(orgsRes.organizations)
+      if (activeOrg) {
+        orgName = activeOrg.name
+        const [colsRes, docsRes] = await Promise.all([
+          getCollections(activeOrg.id),
+          getDocuments([], activeOrg.id),
+        ])
+        if (colsRes.kind === 'success') {
+          collectionCount = colsRes.collections.length
+        }
+        if (docsRes.kind === 'success') {
+          docCount = docsRes.documents.length
+        }
+      }
+    }
+
+    const dynamicMetrics: DashboardMetric[] = mockMetrics.map((m) => {
+      if (m.id === 'collections') {
+        return { ...m, value: collectionCount, delta: undefined }
+      }
+      if (m.id === 'documents') {
+        return { ...m, value: docCount, delta: undefined }
+      }
+      return m
+    })
+
     const overview: DashboardOverview = {
       greetingName: null,
-      organizationName: 'Acme Organization',
-      metrics: mockMetrics,
+      organizationName: orgName,
+      metrics: dynamicMetrics,
       recentActivity: mockActivity,
       pendingApprovals: mockApprovals,
       processingSummary: mockProcessing,

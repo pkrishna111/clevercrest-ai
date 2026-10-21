@@ -9,6 +9,17 @@ from app.db.base import Base
 
 
 class OrganizationInvitationRole(str, enum.Enum):
+    """Legacy invited-role enum.
+
+    DEPRECATED as an authorization input. It cannot represent a custom
+    `OrganizationRole` and is not read by any new code path: every invitation
+    is created for, and resolved from, `organization_role_id`. It is kept only
+    because the column is `NOT NULL` in migration history, and removing it is a
+    separate schema change. New rows store the closest matching system role so
+    the legacy column stays truthful for the roles it can express, and
+    `MEMBER` otherwise.
+    """
+
     ADMIN = "admin"
     MEMBER = "member"
     VIEWER = "viewer"
@@ -51,6 +62,13 @@ class OrganizationInvitation(Base):
         nullable=False,
     )
 
+    organization_role_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("organization_roles.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
     token_hash: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
@@ -81,6 +99,10 @@ class OrganizationInvitation(Base):
 
     organization: Mapped["Organization"] = relationship(
         back_populates="invitations",
+    )
+
+    organization_role: Mapped["OrganizationRole"] = relationship(
+        foreign_keys=[organization_role_id],
     )
 
     invited_by: Mapped["User | None"] = relationship(

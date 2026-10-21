@@ -1,0 +1,60 @@
+/* Audit Logs — DESIGN.md §31 rule 8 (important administrative and
+   knowledge-management activity), §12 (editorial tables), §13 (status language),
+   §9, §29, §30. Existing tokens only. Single established breakpoint: 760px. */
+
+/* Page */
+.audit-logs-page{max-width:70rem}
+.audit-logs-header{max-width:48rem;margin-bottom:var(--space-6)}
+.audit-logs-title{max-width:40rem;margin-top:var(--space-3);font-size:clamp(2rem,4vw,2.5rem);font-weight:600;letter-spacing:-.02em;line-height:var(--line-height-page-title)}
+.audit-logs-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
+.audit-logs-state{max-width:38rem;color:var(--color-muted);font-size:1rem;line-height:1.6}
+.audit-logs-state-error{max-width:38rem;padding:var(--space-5);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-card);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.audit-logs-state-error .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
+.audit-logs-state-error p:last-child{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.audit-logs-summary{margin-top:var(--space-5);margin-bottom:var(--space-4)}
+.audit-logs-empty{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
+.audit-logs-empty .eyebrow{margin:0}
+.audit-logs-empty p:last-child{margin-top:0!important;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
+.audit-logs-footnote{max-width:44rem;margin-top:var(--space-6);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+
+/* Editorial data table (§12): small muted headers, generous spacing, subtle
+   separators, faint hover, no excessive boxes. Read-only: nothing is a link. */
+.audit-logs-table{width:100%;border-collapse:collapse;text-align:left}
+.audit-logs-table th{padding:var(--space-2) var(--space-3) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.audit-logs-table td{padding:var(--space-4) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-text);font-size:var(--font-size-body);vertical-align:top;overflow-wrap:anywhere}
+.audit-logs-table th:first-child,.audit-logs-table td:first-child{padding-left:0}
+.audit-logs-table th:last-child,.audit-logs-table td:last-child{padding-right:0}
+.audit-logs-table tbody tr{transition:background .15s ease}
+.audit-logs-table tbody tr:hover{background:color-mix(in srgb,var(--color-sage) 7%,transparent)}
+.audit-logs-table tbody tr:last-child td{border-bottom:0}
+
+.audit-logs-cell-time{color:var(--color-muted);font-size:var(--font-size-metadata);white-space:nowrap}
+.audit-logs-cell-details{min-width:16rem;color:var(--color-muted);line-height:1.55}
+
+/* Action reads as the strongest element in the row; an outcome badge, where
+   the action has one, uses the established DESIGN.md §13 status colours. */
+.audit-logs-action{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
+.audit-logs-action-text{color:var(--color-ink);font-weight:600}
+
+/* Resource name with its type as quiet metadata beneath. */
+.audit-logs-resource{display:grid;gap:.125rem}
+.audit-logs-resource-name{color:var(--color-ink);font-weight:500}
+.audit-logs-resource-type{color:var(--color-muted);font-size:var(--font-size-metadata);letter-spacing:.04em}
+
+/* Recompose rather than shrink (§29). Table semantics are preserved; only the
+   visual layout changes. */
+@media(max-width:760px){
+  .audit-logs-page{max-width:none}
+  .audit-logs-summary{margin-top:var(--space-4);margin-bottom:var(--space-3)}
+  .audit-logs-table,.audit-logs-table tbody,.audit-logs-table tr,.audit-logs-table td{display:block;width:100%}
+  .audit-logs-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  .audit-logs-table tbody tr{padding:var(--space-4) 0;border-bottom:1px solid var(--color-border)}
+  .audit-logs-table tbody tr:last-child{border-bottom:0}
+  .audit-logs-table td,.audit-logs-table td:first-child,.audit-logs-table td:last-child{padding:var(--space-1) 0;border-bottom:0}
+  .audit-logs-table td::before{content:attr(data-label);display:block;margin-bottom:.125rem;color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+  .audit-logs-table tbody tr:hover{background:none}
+  .audit-logs-cell-time{white-space:normal}
+  .audit-logs-cell-details{min-width:0}
+  .audit-logs-empty{padding:var(--space-5) var(--space-4)}
+  .audit-logs-footnote{margin-top:var(--space-5)}
+}

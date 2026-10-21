@@ -4,7 +4,15 @@ from sqlalchemy import text
 
 from app.api.middleware import AuthRateLimitMiddleware, CsrfProtectionMiddleware
 from app.api.routes.auth import router as auth_router
+from app.api.routes.approvals import router as approvals_router
+from app.api.routes.collections import router as collections_router
+from app.api.routes.departments import router as departments_router
+from app.api.routes.documents import router as documents_router
+from app.api.routes.invitations import router as invitations_router
+from app.api.routes.members import router as members_router
 from app.api.routes.organizations import router as organizations_router
+from app.api.routes.processing_jobs import router as processing_jobs_router
+from app.api.routes.roles import router as roles_router
 from app.core.config import settings
 from app.db.session import engine
 
@@ -28,6 +36,15 @@ app.add_middleware(AuthRateLimitMiddleware)
 
 app.include_router(auth_router)
 app.include_router(organizations_router)
+app.include_router(roles_router)
+app.include_router(members_router)
+app.include_router(invitations_router)
+app.include_router(departments_router)
+app.include_router(collections_router)
+app.include_router(documents_router)
+app.include_router(approvals_router)
+app.include_router(processing_jobs_router)
+
 
 
 @app.get("/")

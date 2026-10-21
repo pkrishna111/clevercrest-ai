@@ -4,6 +4,10 @@ Revision ID: a1b2c3d4e5f6
 Revises: 1816d04d00b4
 Create Date: 2026-09-20 00:00:00.000000
 
+Note on `permissions.updated_at`: the migration only inserts `created_at`,
+which is the sole timestamp column on the `permissions` table as it exists in
+the applied databases. `app/models/permission.py` matches this deliberately, so
+writing `updated_at` here would fail against a real database.
 """
 import uuid
 from typing import Sequence, Union
@@ -34,6 +38,7 @@ PERMISSIONS = [
     ("roles.manage", "Allows managing organization roles and permission assignments."),
     # Documents
     ("documents.view", "Allows viewing documents within the organization."),
+    ("documents.manage", "Allows managing documents (upload, update, replace, archive, delete)."),
     ("documents.upload", "Allows uploading new documents."),
     ("documents.delete", "Allows deleting documents."),
     ("documents.review", "Allows reviewing documents (e.g., review workflow)."),
@@ -47,6 +52,9 @@ PERMISSIONS = [
     # Settings
     ("settings.view", "Allows viewing organization settings."),
     ("settings.manage", "Allows managing organization settings."),
+    # Departments
+    ("departments.view", "Allows viewing departments and their members."),
+    ("departments.manage", "Allows managing departments (create, update, status, member assignment)."),
 ]
 
 
@@ -63,11 +71,13 @@ ROLE_PERMISSIONS = {
         "documents.view",
         "collections.view",
         "settings.view",
+        "departments.view",
     ],
     "viewer": [
         "organization.view",
         "documents.view",
         "collections.view",
+        "departments.view",
     ],
 }
 
@@ -95,9 +105,9 @@ def _insert_permissions(connection) -> dict:
                 sa.text(
                     """
                     INSERT INTO permissions
-                        (id, name, description, created_at, updated_at)
+                        (id, name, description, created_at)
                     VALUES
-                        (:id, :name, :description, now(), now())
+                        (:id, :name, :description, now())
                     """
                 ),
                 {

@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from fastapi import Cookie, Depends, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +13,8 @@ from app.models.organization_membership import (
     OrganizationMembership,
     OrganizationMembershipStatus,
 )
+from app.models.permission import Permission
+from app.models.role_permission import RolePermission
 from app.models.user import User, UserStatus
 
 
@@ -122,3 +126,139 @@ def get_current_organization_membership(
         )
 
     return membership
+
+
+def require_permission(
+    permission_name: str,
+) -> Callable[..., OrganizationMembership]:
+    """Build a dependency that enforces one organization-scoped permission.
+
+    This is the single authorization entry point for every organization-scoped
+    endpoint. It layers on top of the existing authentication and tenancy
+    dependencies rather than replacing them:
+
+        get_current_user
+            -> get_current_organization_membership  (tenant + status boundary)
+                -> membership.organization_role_id
+                    -> role_permissions + permissions  (this check)
+
+    `OrganizationMembership.organization_role_id` is the authoritative role.
+    The legacy `OrganizationMembership.role` enum is deliberately NOT consulted,
+    so custom roles grant access exactly as system roles do.
+
+    A caller whose membership is missing, suspended or removed never reaches
+    this function: `get_current_organization_membership` already rejects those
+    cases with 403. An absent permission is likewise 403, never 404, because
+    the caller has proven membership and must not be able to distinguish
+    "forbidden" from "does not exist".
+
+    The permission lookup is a single EXISTS query scoped to the caller's role,
+    so it adds exactly one query per request and never lazy-loads the whole
+    permission collection.
+
+    Usage:
+
+        @router.get("/things", dependencies=[Depends(require_permission("documents.view"))])
+
+    or, when the handler needs the membership as well:
+
+        membership: OrganizationMembership = Depends(require_permission("documents.upload"))
+    """
+
+    def dependency(
+        organization_id: UUID = Path(..., description="Organization identifier"),
+        current_membership: OrganizationMembership = Depends(
+            get_current_organization_membership
+        ),
+        db: Session = Depends(get_db),
+    ) -> OrganizationMembership:
+        role_id = current_membership.organization_role_id
+
+        if role_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your membership in this organization has no assigned role.",
+            )
+
+        granted = db.scalar(
+            select(RolePermission.role_id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(
+                RolePermission.role_id == role_id,
+                Permission.name == permission_name,
+            )
+            .limit(1)
+        )
+
+        if granted is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You do not have permission to perform this action in this "
+                    "organization."
+                ),
+            )
+
+        return current_membership
+
+    return dependency
+
+
+def require_any_permission(
+    *permission_names: str,
+) -> Callable[..., OrganizationMembership]:
+    """Build a dependency that enforces that the caller has at least one of the listed permissions."""
+
+    def dependency(
+        organization_id: UUID = Path(..., description="Organization identifier"),
+        current_membership: OrganizationMembership = Depends(
+            get_current_organization_membership
+        ),
+        db: Session = Depends(get_db),
+    ) -> OrganizationMembership:
+        role_id = current_membership.organization_role_id
+
+        if role_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your membership in this organization has no assigned role.",
+            )
+
+        granted = db.scalar(
+            select(RolePermission.role_id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(
+                RolePermission.role_id == role_id,
+                Permission.name.in_(permission_names),
+            )
+            .limit(1)
+        )
+
+        if granted is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "You do not have permission to perform this action in this "
+                    "organization."
+                ),
+            )
+
+        return current_membership
+
+    return dependency
+
+
+def check_user_permission(db: Session, membership: OrganizationMembership, permission_name: str) -> bool:
+    """Helper to check if a membership has a specific permission without raising an exception."""
+    if not membership or not membership.organization_role_id:
+        return False
+    granted = db.scalar(
+        select(RolePermission.role_id)
+        .join(Permission, Permission.id == RolePermission.permission_id)
+        .where(
+            RolePermission.role_id == membership.organization_role_id,
+            Permission.name == permission_name,
+        )
+        .limit(1)
+    )
+    return granted is not None

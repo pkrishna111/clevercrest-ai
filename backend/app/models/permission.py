@@ -34,6 +34,14 @@ class Permission(Base):
         server_default=func.now(),
     )
 
+    # NOTE: this table has no `updated_at` column, and the model deliberately
+    # does not declare one. The `1816d04d00b4` migration file mentions
+    # `updated_at` for `permissions`, but that revision was already applied
+    # before the column was added to the file, and Alembic tracks revision ids
+    # rather than file contents. The live databases therefore never received the
+    # column. The database is the source of truth, so declaring the column here
+    # would make every read of `permissions` fail. Permissions are global
+    # catalogue rows and are never mutated, so no update timestamp is needed.
     roles: Mapped[list["OrganizationRole"]] = relationship(
         secondary="role_permissions",
         back_populates="permissions",

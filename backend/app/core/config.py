@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     auth_rate_limit_requests: int = 5
     auth_rate_limit_window_seconds: int = 60
 
+    storage_type: str = "local"
+    storage_local_root: str = "storage_data/documents"
+    max_upload_file_size_bytes: int = 50 * 1024 * 1024
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

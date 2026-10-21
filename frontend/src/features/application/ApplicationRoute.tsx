@@ -43,14 +43,6 @@ export function ProcessingJobsPlaceholder() {
   return <ModulePlaceholder eyebrow="Operations" title="Processing jobs" description="Ingestion, extraction, chunking, embedding, and indexing progress." />
 }
 
-export function MembersPlaceholder() {
-  return <ModulePlaceholder eyebrow="Organization" title="Members" description="People with access to this organization and their role." />
-}
-
-export function RolesPermissionsPlaceholder() {
-  return <ModulePlaceholder eyebrow="Organization" title="Roles &amp; Permissions" description="Role catalog and permission assignments for this organization." />
-}
-
 export function AccessRequestsPlaceholder() {
   return <ModulePlaceholder eyebrow="Organization" title="Access requests" description="Pending and resolved access requests for knowledge and roles." />
 }

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -26,9 +26,14 @@ class RegisterRequest(BaseModel):
         max_length=128,
     )
 
-    organization_name: str = Field(
-        min_length=1,
+    organization_name: str | None = Field(
+        default=None,
         max_length=255,
+    )
+
+    invitation_token: str | None = Field(
+        default=None,
+        max_length=512,
     )
 
     @field_validator("email")
@@ -41,13 +46,19 @@ class RegisterRequest(BaseModel):
 
         return value
 
-    @field_validator("first_name", "organization_name")
+    @field_validator("first_name")
     @classmethod
     def validate_required_text(cls, value: str) -> str:
         if not value:
             raise ValueError("This field cannot be empty.")
 
         return value
+
+    @model_validator(mode="after")
+    def validate_org_or_invitation(self) -> "RegisterRequest":
+        if not self.invitation_token and (not self.organization_name or not self.organization_name.strip()):
+            raise ValueError("Organization name is required when not registering with an invitation.")
+        return self
 
     @field_validator("last_name")
     @classmethod

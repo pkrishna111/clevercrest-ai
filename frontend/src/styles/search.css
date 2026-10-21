@@ -1,0 +1,51 @@
+/* Search — DESIGN.md §7 (open canvas + structured surfaces), §9 (cards),
+   §11 (inputs), §12 (lists), §29, §30. Existing tokens only.
+   Single established breakpoint: 760px. */
+
+/* Page */
+.search-page{max-width:70rem}
+.search-header{max-width:48rem;margin-bottom:var(--space-6)}
+.search-title{max-width:40rem;margin-top:var(--space-3);font-size:clamp(2rem,4vw,2.5rem);font-weight:600;letter-spacing:-.02em;line-height:var(--line-height-page-title)}
+.search-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
+
+/* Controls — one surface, quiet document fields (§11). */
+.search-controls{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--space-5);align-items:start}
+.search-field{display:grid;gap:var(--space-2);min-width:0}
+.search-label{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
+.search-hint{color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+.search-input,.search-select{width:100%;min-height:2.875rem;padding:0 var(--space-3);border:1px solid var(--color-border);border-radius:.5625rem;color:var(--color-text);background:var(--color-surface);font-family:inherit;font-size:var(--font-size-body)}
+.search-input:hover,.search-select:hover{border-color:var(--color-sage)}
+.search-input:focus,.search-select:focus{border-color:var(--color-brand);outline:2px solid color-mix(in srgb,var(--color-focus) 28%,transparent);outline-offset:1px}
+.search-input::placeholder{color:var(--color-muted);opacity:1}
+
+.search-summary{margin-top:var(--space-6);margin-bottom:var(--space-4)}
+
+/* Results — one open surface, hairline separated, not a grid of cards. */
+.search-results{display:grid;gap:0;padding:var(--space-5);margin:0;border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft);list-style:none}
+.search-result{display:grid;gap:var(--space-1);padding:var(--space-4) 0;border-top:1px solid var(--color-border)}
+.search-result:first-child{padding-top:0;border-top:0}
+.search-result:last-child{padding-bottom:0}
+.search-result-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3)}
+.search-result-head .eyebrow{margin:0}
+.search-result-name{margin:0;color:var(--color-ink);font-size:var(--font-size-body);font-weight:600;overflow-wrap:anywhere}
+.search-result-context{margin:0;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.55;overflow-wrap:anywhere}
+.search-result-metadata{margin:0;color:var(--color-muted);font-size:var(--font-size-metadata);overflow-wrap:anywhere}
+
+/* Initial and no-match states, restrained and open. */
+.search-initial,.search-empty{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
+.search-initial .eyebrow,.search-empty .eyebrow{margin:0}
+.search-initial p:last-of-type,.search-empty p:last-of-type{max-width:42rem;margin-top:0;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
+.search-initial-scope{color:var(--color-muted);font-size:var(--font-size-metadata);letter-spacing:.02em}
+
+.search-footnote{max-width:44rem;margin-top:var(--space-6);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+
+/* Recompose rather than shrink (§29). */
+@media(max-width:760px){
+  .search-page{max-width:none}
+  .search-controls{grid-template-columns:1fr;gap:var(--space-4)}
+  .search-summary{margin-top:var(--space-5);margin-bottom:var(--space-3)}
+  .search-results{padding:var(--space-4)}
+  .search-result{padding:var(--space-3) 0}
+  .search-initial,.search-empty{padding:var(--space-5) var(--space-4)}
+  .search-footnote{margin-top:var(--space-5)}
+}
