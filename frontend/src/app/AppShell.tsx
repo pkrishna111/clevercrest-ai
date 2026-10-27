@@ -36,7 +36,7 @@ import {
 
 const navItemPermissions: Record<string, string[]> = {
   [routePaths.approvalQueue]: ['documents.review', 'documents.approve', 'documents.manage'],
-  [routePaths.processingJobs]: ['documents.view', 'documents.manage', 'documents.upload'],
+  [routePaths.processingJobs]: ['processing.view', 'processing.manage'],
   [routePaths.rolesPermissions]: ['roles.view', 'roles.manage'],
   [routePaths.auditLogs]: ['audit_logs.view'],
   [routePaths.members]: ['members.view', 'members.manage'],

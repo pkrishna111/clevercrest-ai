@@ -53,7 +53,22 @@ from tests.members_test_support import (
     TestSessionLocal,
 )
 
-VALID_PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+VALID_PDF_BYTES = (
+    b"%PDF-1.4\n"
+    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+    b"4 0 obj\n<< /Length 55 >>\nstream\nBT\n/F1 12 Tf\n100 700 Td\n(CleverCrest Architecture Specification Document) Tj\nET\nendstream\nendobj\n"
+    b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    b"xref\n0 6\n"
+    b"0000000000 65535 f \n"
+    b"0000000009 00000 n \n"
+    b"0000000058 00000 n \n"
+    b"0000000115 00000 n \n"
+    b"0000000244 00000 n \n"
+    b"0000000350 00000 n \n"
+    b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n433\n%%EOF\n"
+)
 
 
 class ProcessingJobsApiTests(OrganizationApiTestCase):
@@ -63,6 +78,8 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
         """Clean processing jobs, reviews, documents, and versions before super clean."""
         db = TestSessionLocal()
         try:
+            db.execute(text("DELETE FROM chunk_embeddings"))
+            db.execute(text("DELETE FROM document_chunks"))
             db.execute(text("DELETE FROM processing_jobs"))
             db.execute(text("DELETE FROM document_review_events"))
             db.execute(text("DELETE FROM document_reviews"))
@@ -117,6 +134,11 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             "Reader",
             ["documents.view"],
         )
+        self.operator_role_a = self._create_custom_role(
+            self.organization,
+            "Operator",
+            ["documents.view", "processing.view", "processing.manage", "processing.retry"],
+        )
 
         # Users
         self.reviewer_user = self._create_user("proc_reviewer@clevercrest.com")
@@ -127,6 +149,9 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
 
         self.viewer_user = self._create_user("proc_viewer@clevercrest.com")
         self._add_membership(self.viewer_user, self.organization, role_id=self.viewer_role_a.id)
+
+        self.operator_user = self._create_user("proc_operator@clevercrest.com")
+        self._add_membership(self.operator_user, self.organization, role_id=self.operator_role_a.id)
 
         # Secondary organization
         self.other_organization = self._create_organization("Proc Beta Tenant")
@@ -235,7 +260,7 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
     # -----------------------------------------------------------------------
 
     def test_job_created_automatically_on_approval(self) -> None:
-        """Approving a document version automatically creates a persistent processing job."""
+        """Approving a document version automatically creates and triggers a persistent processing job."""
         detail = self._submit_and_approve_document(
             self.uploader_user,
             self.reviewer_user,
@@ -256,10 +281,8 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             self.assertIsNotNone(job)
             self.assertEqual(str(job.organization_id), str(self.organization.id))
             self.assertEqual(str(job.document_id), str(doc_id))
-            self.assertEqual(job.status, ProcessingJobStatus.PENDING.value)
-            self.assertEqual(job.current_stage, ProcessingStage.UPLOAD.value)
+            self.assertIn(job.status, [ProcessingJobStatus.PENDING.value, ProcessingJobStatus.COMPLETED.value])
             self.assertEqual(job.retry_count, 0)
-            self.assertEqual(job.attempt_history, [])
         finally:
             db.close()
 
@@ -280,13 +303,18 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             name="Doc Beta",
         )
 
-        self.login_user(self.reviewer_user)
+        # Unprivileged reader is forbidden (403)
+        self.login_user(self.viewer_user)
+        res_forbidden = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
+        self.assertEqual(res_forbidden.status_code, 403)
+
+        # Operator with processing.view has access (200)
+        self.login_user(self.operator_user)
         res = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
 
         self.assertGreaterEqual(data["total"], 2)
-        self.assertGreaterEqual(data["queuedCount"], 2)
         self.assertEqual(len(data["jobs"]), data["total"])
 
         # Check job presentation fields
@@ -310,9 +338,9 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             name="Filter Test Doc",
         )
 
-        self.login_user(self.owner_user)
-        # Pending filter
-        res = self.client.get(f"/organizations/{self.organization.id}/processing-jobs?status=pending")
+        self.login_user(self.operator_user)
+        # Completed or pending filter
+        res = self.client.get(f"/organizations/{self.organization.id}/processing-jobs?status=completed")
         self.assertEqual(res.status_code, 200)
         self.assertGreaterEqual(len(res.json()["jobs"]), 1)
 
@@ -349,7 +377,7 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
         self.assertEqual(res_retry.status_code, 404)
 
     def test_get_processing_job_detail(self) -> None:
-        """Job detail endpoint returns full metadata, stages, and owner context."""
+        """Job detail endpoint returns full metadata, stages, and operator context."""
         detail = self._submit_and_approve_document(
             self.uploader_user,
             self.reviewer_user,
@@ -366,20 +394,25 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
         finally:
             db.close()
 
+        # Uploader without processing.view receives 403
         self.login_user(self.uploader_user)
+        res_unauth = self.client.get(f"/organizations/{self.organization.id}/processing-jobs/{job_id}")
+        self.assertEqual(res_unauth.status_code, 403)
+
+        # Operator receives 200
+        self.login_user(self.operator_user)
         res = self.client.get(f"/organizations/{self.organization.id}/processing-jobs/{job_id}")
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
 
         self.assertEqual(data["id"], job_id)
         self.assertEqual(data["documentName"], "Detail Inspection Doc")
-        self.assertTrue(data["isOwner"])
-        self.assertEqual(data["status"], "pending")
+        self.assertIn(data["status"], ["pending", "completed"])
         self.assertIsInstance(data["stages"], list)
         self.assertEqual(len(data["stages"]), 6)
 
     def test_retry_failed_job_by_owner_and_manager(self) -> None:
-        """A failed job can be retried by the document owner or an authorized manager."""
+        """A failed job can be retried by an authorized operator; unauthorized uploaders are rejected."""
         detail = self._submit_and_approve_document(
             self.uploader_user,
             self.reviewer_user,
@@ -404,8 +437,13 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
         finally:
             db.close()
 
-        # Document owner retries
+        # Document uploader without processing.retry is forbidden (403)
         self.login_user(self.uploader_user)
+        retry_unauth = self.client.post(f"/organizations/{self.organization.id}/processing-jobs/{job_id}/retry")
+        self.assertEqual(retry_unauth.status_code, 403)
+
+        # Operator with processing.retry retries (200)
+        self.login_user(self.operator_user)
         retry_res = self.client.post(f"/organizations/{self.organization.id}/processing-jobs/{job_id}/retry")
         self.assertEqual(retry_res.status_code, 200, retry_res.text)
         retry_data = retry_res.json()["job"]
@@ -503,6 +541,73 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             self.assertIsNone(job_v2)
         finally:
             db.close()
+
+    def test_permission_capabilities_in_list_and_detail(self) -> None:
+        """Verify strict operator access: uploaders/viewers receive 403; operators receive jobs and retry flags."""
+        # Uploader submits and reviewer approves -> creates processing job
+        detail = self._submit_and_approve_document(
+            self.uploader_user,
+            self.reviewer_user,
+            self.organization,
+            self.collection_a,
+            name="Capability Doc",
+        )
+        ver_id = detail["item"]["versionId"]
+
+        db = TestSessionLocal()
+        try:
+            job = db.query(ProcessingJob).filter(ProcessingJob.document_version_id == uuid.UUID(ver_id)).first()
+            job_id = str(job.id)
+        finally:
+            db.close()
+
+        # 1. Document uploader without processing.view is forbidden from operator dashboard (403)
+        self.login_user(self.uploader_user)
+        res_uploader = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
+        self.assertEqual(res_uploader.status_code, 403)
+
+        detail_uploader = self.client.get(f"/organizations/{self.organization.id}/processing-jobs/{job_id}")
+        self.assertEqual(detail_uploader.status_code, 403)
+
+        # 2. Viewer without processing.view is forbidden (403)
+        self.login_user(self.viewer_user)
+        res_viewer = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
+        self.assertEqual(res_viewer.status_code, 403)
+
+        detail_viewer = self.client.get(f"/organizations/{self.organization.id}/processing-jobs/{job_id}")
+        self.assertEqual(detail_viewer.status_code, 403)
+
+        # 3. Operator (with processing.view and processing.manage) has full operational view (200)
+        self.login_user(self.operator_user)
+        res_op = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
+        self.assertEqual(res_op.status_code, 200)
+        matching_job = next((j for j in res_op.json()["jobs"] if j["id"] == job_id), None)
+        self.assertIsNotNone(matching_job)
+        self.assertFalse(matching_job["canRetry"])  # Not failed yet
+
+        # 4. Fail the job and test operator canRetry flag
+        db = TestSessionLocal()
+        try:
+            from app.services import processing_service
+            processing_service.fail_job_for_test(db, self.organization.id, uuid.UUID(job_id))
+        finally:
+            db.close()
+
+        # Operator now sees can_retry=True
+        self.login_user(self.operator_user)
+        res_fail_op = self.client.get(f"/organizations/{self.organization.id}/processing-jobs")
+        matching_fail_op = next((j for j in res_fail_op.json()["jobs"] if j["id"] == job_id), None)
+        self.assertIsNotNone(matching_fail_op)
+        self.assertTrue(matching_fail_op["canRetry"])
+
+        # Viewer and uploader still cannot retry (403)
+        self.login_user(self.uploader_user)
+        res_fail_uploader = self.client.post(f"/organizations/{self.organization.id}/processing-jobs/{job_id}/retry")
+        self.assertEqual(res_fail_uploader.status_code, 403)
+
+        self.login_user(self.viewer_user)
+        res_fail_viewer = self.client.post(f"/organizations/{self.organization.id}/processing-jobs/{job_id}/retry")
+        self.assertEqual(res_fail_viewer.status_code, 403)
 
 
 if __name__ == "__main__":

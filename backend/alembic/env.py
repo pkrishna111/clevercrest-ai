@@ -5,14 +5,27 @@ from alembic import context
 from app.db.base import Base
 from app.db.session import database_url, engine
 
+import app.models  # noqa: F401 - ensures all tables registered with Base.metadata
 from app.models import (
+    ChunkEmbedding,
+    Collection,
+    Conversation,
+    Department,
+    DepartmentMembership,
+    Document,
+    DocumentChunk,
+    DocumentReview,
+    DocumentReviewEvent,
+    DocumentVersion,
     EmailVerificationToken,
+    Message,
     Organization,
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
     PasswordResetToken,
     Permission,
+    ProcessingJob,
     RolePermission,
     User,
 )
@@ -62,7 +75,6 @@ def run_migrations_online() -> None:
                 connection=connection,
                 target_metadata=target_metadata,
             )
-
             with context.begin_transaction():
                 context.run_migrations()
 

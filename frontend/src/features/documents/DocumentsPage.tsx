@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { getCollections } from '../../app/collections/collectionsApi'
 import {
   getDocuments,
+  getMySubmissions,
   type DocumentListEntry,
 } from '../../app/documents/documentsApi'
 import {
@@ -13,13 +14,15 @@ import {
 import { routePaths } from '../../app/router/routes'
 import { DocumentTable } from './components/DocumentTable'
 
+type ViewTab = 'all' | 'mine'
 type StatusFilter = 'all' | 'active' | 'archived'
 
 type DocumentsRenderState =
   | { kind: 'loading' }
   | {
       kind: 'success'
-      documents: DocumentListEntry[]
+      allDocuments: DocumentListEntry[]
+      mySubmissions: DocumentListEntry[]
       canManage: boolean
       orgName: string
     }
@@ -27,6 +30,7 @@ type DocumentsRenderState =
 
 export function DocumentsPage() {
   const [state, setState] = useState<DocumentsRenderState>({ kind: 'loading' })
+  const [viewTab, setViewTab] = useState<ViewTab>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
 
   useEffect(() => {
@@ -64,13 +68,17 @@ export function DocumentsPage() {
         return
       }
 
-      const documentsResult = await getDocuments(collectionsResult.collections, activeOrg.id)
+      const [documentsResult, mySubmissionsResult] = await Promise.all([
+        getDocuments(collectionsResult.collections, activeOrg.id),
+        getMySubmissions(activeOrg.id),
+      ])
       if (cancelled) return
 
       if (documentsResult.kind === 'success') {
         setState({
           kind: 'success',
-          documents: documentsResult.documents,
+          allDocuments: documentsResult.documents,
+          mySubmissions: mySubmissionsResult.kind === 'success' ? mySubmissionsResult.documents : [],
           canManage,
           orgName: activeOrg.name,
         })
@@ -84,13 +92,17 @@ export function DocumentsPage() {
     }
   }, [])
 
-  const filteredDocuments = useMemo(() => {
+  const currentList = useMemo(() => {
     if (state.kind !== 'success') return []
-    if (statusFilter === 'all') return state.documents
-    return state.documents.filter(
-      (entry) => entry.document.status.toLowerCase() === statusFilter,
+    return viewTab === 'all' ? state.allDocuments : state.mySubmissions
+  }, [state, viewTab])
+
+  const filteredDocuments = useMemo(() => {
+    if (statusFilter === 'all') return currentList
+    return currentList.filter(
+      (entry) => (entry.raw?.status || entry.document.status).toLowerCase() === statusFilter,
     )
-  }, [state, statusFilter])
+  }, [currentList, statusFilter])
 
   return (
     <section className="documents-page" aria-labelledby="documents-title">
@@ -122,10 +134,36 @@ export function DocumentsPage() {
 
       {state.kind === 'success' && (
         <>
+          {/* Main Navigation Tabs: All Knowledge vs My Submissions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', margin: 'var(--space-4) 0' }}>
+            <button
+              type="button"
+              className={viewTab === 'all' ? 'upload-button-primary' : 'upload-button-secondary'}
+              onClick={() => {
+                setViewTab('all')
+                setStatusFilter('all')
+              }}
+              style={{ fontSize: '0.85rem' }}
+            >
+              All Published Knowledge ({state.allDocuments.length})
+            </button>
+            <button
+              type="button"
+              className={viewTab === 'mine' ? 'upload-button-primary' : 'upload-button-secondary'}
+              onClick={() => {
+                setViewTab('mine')
+                setStatusFilter('all')
+              }}
+              style={{ fontSize: '0.85rem' }}
+            >
+              My Submissions ({state.mySubmissions.length})
+            </button>
+          </div>
+
           <div className="documents-controls" style={{ flexWrap: 'wrap', gap: 'var(--space-3)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
               <p className="eyebrow documents-summary">
-                {`${filteredDocuments.length} of ${state.documents.length} documents`}
+                {`${filteredDocuments.length} of ${currentList.length} documents`}
               </p>
               {/* Lifecycle status filter tabs */}
               <div
@@ -172,9 +210,11 @@ export function DocumentsPage() {
           {filteredDocuments.length === 0 ? (
             <div className="documents-empty">
               <p>
-                {statusFilter === 'all'
-                  ? 'No documents have been added to this organization yet.'
-                  : `No ${statusFilter} documents found in this organization.`}
+                {viewTab === 'mine'
+                  ? 'You have not submitted any documents in this organization yet.'
+                  : statusFilter === 'all'
+                    ? 'No documents have been added to this organization yet.'
+                    : `No ${statusFilter} documents found in this organization.`}
               </p>
               {state.canManage && statusFilter === 'all' && (
                 <Link className="documents-action" to={routePaths.documentUpload}>

@@ -98,12 +98,16 @@ export interface ProcessingJob {
   retryCount: number
   errorMessage: string | null
   stages: readonly ProcessingStage[]
+  isOwner?: boolean
+  canExecute?: boolean
+  canRetry?: boolean
 }
 
 export interface ProcessingJobDetail extends ProcessingJob {
   attemptHistory: ProcessingJobAttempt[]
   uploaderName?: string | null
   isOwner: boolean
+  canExecute?: boolean
   canRetry: boolean
 }
 
@@ -136,6 +140,47 @@ export type RetryProcessingJobResult =
   | { kind: 'unauthenticated'; message: string }
   | { kind: 'forbidden'; status: number; message: string }
   | { kind: 'bad_request'; message: string }
+  | { kind: 'error'; status: number; message: string }
+  | { kind: 'network'; message: string }
+
+export interface DocumentChunk {
+  id: string
+  organizationId: string
+  documentId: string
+  documentVersionId: string
+  collectionId: string | null
+  chunkIndex: number
+  content: string
+  charCount: number
+  tokenCount: number
+  provenance: Record<string, unknown>
+  metadataSnapshot: Record<string, unknown>
+  checksum: string
+  createdAt: string
+}
+
+export interface DocumentChunkList {
+  chunks: DocumentChunk[]
+  total: number
+  documentId: string
+  versionId: string
+  versionNumber?: number | null
+  generatedAt: string
+}
+
+export type GetChunksResult =
+  | { kind: 'success'; data: DocumentChunkList }
+  | { kind: 'unauthenticated'; message: string }
+  | { kind: 'forbidden'; status: number; message: string }
+  | { kind: 'not_found'; message: string }
+  | { kind: 'error'; status: number; message: string }
+  | { kind: 'network'; message: string }
+
+export type ExecuteProcessingJobResult =
+  | { kind: 'success'; message: string; job: ProcessingJob }
+  | { kind: 'unauthenticated'; message: string }
+  | { kind: 'forbidden'; status: number; message: string }
+  | { kind: 'not_found'; message: string }
   | { kind: 'error'; status: number; message: string }
   | { kind: 'network'; message: string }
 
@@ -221,6 +266,9 @@ function mapApiJob(raw: Record<string, unknown>): ProcessingJob {
     retryCount: typeof raw.retryCount === 'number' ? raw.retryCount : (typeof raw.retry_count === 'number' ? raw.retry_count : 0),
     errorMessage: raw.errorMessage ? String(raw.errorMessage) : (raw.error_message ? String(raw.error_message) : null),
     stages,
+    isOwner: Boolean(raw.isOwner ?? raw.is_owner ?? false),
+    canExecute: Boolean(raw.canExecute ?? raw.can_execute ?? false),
+    canRetry: Boolean(raw.canRetry ?? raw.can_retry ?? false),
   }
 }
 
@@ -432,6 +480,167 @@ export async function failProcessingJobForTest(
     return {
       kind: 'network',
       message: err instanceof Error ? err.message : 'Network error.',
+    }
+  }
+}
+
+/**
+ * Execute processing pipeline for a processing job.
+ */
+export async function executeProcessingJob(
+  jobId: string,
+  preferredOrgId?: string,
+): Promise<ExecuteProcessingJobResult> {
+  try {
+    const orgId = await resolveTenantId(preferredOrgId)
+    if (!orgId) {
+      return { kind: 'unauthenticated', message: 'No active organization found.' }
+    }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${orgId}/processing-jobs/${jobId}/execute`,
+      {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+      },
+    )
+
+    if (response.status === 401) {
+      return { kind: 'unauthenticated', message: 'Authentication required.' }
+    }
+    if (response.status === 403) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'forbidden', status: 403, message: msg }
+    }
+    if (response.status === 404) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'not_found', message: msg }
+    }
+    if (!response.ok) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'error', status: response.status, message: msg }
+    }
+
+    const data = await response.json()
+    const job = mapApiJob(data)
+
+    return {
+      kind: 'success',
+      message: 'Processing job executed successfully.',
+      job,
+    }
+  } catch (err) {
+    return {
+      kind: 'network',
+      message: err instanceof Error ? err.message : 'Network error executing job.',
+    }
+  }
+}
+
+/**
+ * Fetch deterministic chunks generated for a processing job.
+ */
+export async function getProcessingJobChunks(
+  jobId: string,
+  preferredOrgId?: string,
+  limit: number = 100,
+  offset: number = 0,
+): Promise<GetChunksResult> {
+  try {
+    const orgId = await resolveTenantId(preferredOrgId)
+    if (!orgId) {
+      return { kind: 'unauthenticated', message: 'No active organization found.' }
+    }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${orgId}/processing-jobs/${jobId}/chunks?limit=${limit}&offset=${offset}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+      },
+    )
+
+    if (response.status === 401) {
+      return { kind: 'unauthenticated', message: 'Authentication required.' }
+    }
+    if (response.status === 403) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'forbidden', status: 403, message: msg }
+    }
+    if (response.status === 404) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'not_found', message: msg }
+    }
+    if (!response.ok) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'error', status: response.status, message: msg }
+    }
+
+    const data = (await response.json()) as DocumentChunkList
+    return {
+      kind: 'success',
+      data,
+    }
+  } catch (err) {
+    return {
+      kind: 'network',
+      message: err instanceof Error ? err.message : 'Network error fetching chunks.',
+    }
+  }
+}
+
+/**
+ * Fetch deterministic chunks for a specific document version.
+ */
+export async function getDocumentVersionChunks(
+  documentId: string,
+  versionId: string,
+  preferredOrgId?: string,
+  limit: number = 100,
+  offset: number = 0,
+): Promise<GetChunksResult> {
+  try {
+    const orgId = await resolveTenantId(preferredOrgId)
+    if (!orgId) {
+      return { kind: 'unauthenticated', message: 'No active organization found.' }
+    }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${orgId}/documents/${documentId}/versions/${versionId}/chunks?limit=${limit}&offset=${offset}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+      },
+    )
+
+    if (response.status === 401) {
+      return { kind: 'unauthenticated', message: 'Authentication required.' }
+    }
+    if (response.status === 403) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'forbidden', status: 403, message: msg }
+    }
+    if (response.status === 404) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'not_found', message: msg }
+    }
+    if (!response.ok) {
+      const msg = await readErrorMessage(response)
+      return { kind: 'error', status: response.status, message: msg }
+    }
+
+    const data = (await response.json()) as DocumentChunkList
+    return {
+      kind: 'success',
+      data,
+    }
+  } catch (err) {
+    return {
+      kind: 'network',
+      message: err instanceof Error ? err.message : 'Network error fetching chunks.',
     }
   }
 }

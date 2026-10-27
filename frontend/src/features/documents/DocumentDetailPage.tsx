@@ -52,6 +52,7 @@ type DetailRenderState =
       canUpload: boolean
       canDelete: boolean
       canReview: boolean
+      canDownload: boolean
       orgId: string
     }
   | { kind: 'missing'; documentId: string }
@@ -175,6 +176,7 @@ export function DocumentDetailPage() {
       let canUpload = false
       let canDelete = false
       let canReview = false
+      let canDownload = false
       let orgId = ''
 
       if (orgsRes.kind === 'success' && orgsRes.organizations.length > 0) {
@@ -186,6 +188,7 @@ export function DocumentDetailPage() {
             canUpload = true
             canDelete = true
             canReview = true
+            canDownload = true
           } else {
             const rolePerms = org.permissions ?? []
             if (rolePerms.length > 0) {
@@ -193,6 +196,7 @@ export function DocumentDetailPage() {
               canUpload = canManage || rolePerms.includes('documents.upload')
               canDelete = canManage || rolePerms.includes('documents.delete')
               canReview = canManage || rolePerms.includes('documents.review') || rolePerms.includes('documents.approve')
+              canDownload = canManage || canReview || rolePerms.includes('documents.download')
             } else if (org.role_id) {
               const roleRes = await getRole(orgId, org.role_id)
               if (roleRes.kind === 'success') {
@@ -201,6 +205,7 @@ export function DocumentDetailPage() {
                 canUpload = canManage || perms.includes('documents.upload')
                 canDelete = canManage || perms.includes('documents.delete')
                 canReview = canManage || perms.includes('documents.review') || perms.includes('documents.approve')
+                canDownload = perms.includes('documents.manage') || perms.includes('documents.review') || perms.includes('documents.approve') || perms.includes('documents.download')
               }
             }
           }
@@ -225,6 +230,7 @@ export function DocumentDetailPage() {
           canUpload,
           canDelete,
           canReview,
+          canDownload,
           orgId: targetOrgId,
         })
         // Pre-fill edit fields
@@ -696,17 +702,19 @@ export function DocumentDetailPage() {
 
           {/* Action Buttons */}
           <div className="document-detail-actions">
-            <a
-              className="upload-button-primary document-action-btn"
-              href={getDocumentContentUrl(state.orgId, state.document.id, true)}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-            >
-              <Download size={15} />
-              <span>Download file</span>
-            </a>
+            {state.canDownload && (
+              <a
+                className="upload-button-primary document-action-btn"
+                href={getDocumentContentUrl(state.orgId, state.document.id, true)}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+              >
+                <Download size={15} />
+                <span>Download file</span>
+              </a>
+            )}
 
             <a
               className="upload-button-secondary document-action-btn"
@@ -1219,16 +1227,18 @@ export function DocumentDetailPage() {
                         </td>
                         <td data-label="Actions">
                           <div className="document-version-row-actions">
-                            <a
-                              className="document-version-link-btn"
-                              href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, true)}
-                              download
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={`Download Version ${v.version_number}`}
-                            >
-                              Download
-                            </a>
+                            {state.canDownload && (
+                              <a
+                                className="document-version-link-btn"
+                                href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, true)}
+                                download
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Download Version ${v.version_number}`}
+                              >
+                                Download
+                              </a>
+                            )}
                             <a
                               className="document-version-link-btn"
                               href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, false)}

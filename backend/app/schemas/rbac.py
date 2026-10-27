@@ -33,11 +33,7 @@ class PermissionResponse(BaseModel):
 
 
 class RoleResponse(BaseModel):
-    """An organization role without its permission set.
-
-    Used for list responses, where returning every permission for every role
-    would repeat the same global catalogue rows once per role.
-    """
+    """An organization role with its permission set and metrics."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -48,12 +44,14 @@ class RoleResponse(BaseModel):
     is_system: bool
     created_at: datetime
     updated_at: datetime
+    permission_count: int = 0
+    permissions: list[PermissionResponse] = Field(default_factory=list)
 
 
 class RoleDetailResponse(RoleResponse):
     """An organization role together with its resolved permissions."""
 
-    permissions: list[PermissionResponse]
+    pass
 
 
 def _validate_role_name(value: str) -> str:

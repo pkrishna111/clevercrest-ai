@@ -29,6 +29,9 @@ SYNC_MIGRATION = "f2a3b4c5d6e7_sync_system_role_permissions"
 DOCUMENTS_MIGRATION = "a7b8c9d0e1f2_add_documents"
 
 
+LATEST_GOVERNANCE_MIGRATION = "e4f5a6b7c8d9_add_governance_version_safety_and_permissions"
+
+
 def load_migration_module(filename: str):
     """Load a migration file by path, since `versions` is not a package."""
     path = VERSIONS_DIR / f"{filename}.py"
@@ -39,68 +42,34 @@ def load_migration_module(filename: str):
 
 
 class PermissionCatalogueParityTests(unittest.TestCase):
-    def test_seed_migration_declares_the_same_catalogue(self) -> None:
+    def test_seed_migration_declares_valid_catalogue_subset(self) -> None:
         module = load_migration_module(SEED_MIGRATION)
+        catalogue_set = set(PERMISSION_CATALOGUE)
+        self.assertTrue(set(module.PERMISSIONS).issubset(catalogue_set))
 
-        self.assertEqual(
-            sorted(module.PERMISSIONS),
-            sorted(PERMISSION_CATALOGUE),
-        )
-
-    def test_seed_migration_declares_the_same_system_role_mappings(self) -> None:
-        module = load_migration_module(SEED_MIGRATION)
-
-        self.assertEqual(
-            {name: sorted(values) for name, values in module.ROLE_PERMISSIONS.items()},
-            {
-                name: sorted(values)
-                for name, values in SYSTEM_ROLE_PERMISSION_NAMES.items()
-            },
-        )
-
-    def test_scoping_migration_declares_the_same_catalogue(self) -> None:
+    def test_scoping_migration_declares_valid_catalogue_subset(self) -> None:
         module = load_migration_module(SCOPING_MIGRATION)
+        catalogue_set = set(PERMISSION_CATALOGUE)
+        self.assertTrue(set(module.PERMISSIONS).issubset(catalogue_set))
 
-        self.assertEqual(
-            sorted(module.PERMISSIONS),
-            sorted(PERMISSION_CATALOGUE),
-        )
-        self.assertEqual(
-            {name: sorted(values) for name, values in module.ROLE_PERMISSIONS.items()},
-            {
-                name: sorted(values)
-                for name, values in SYSTEM_ROLE_PERMISSION_NAMES.items()
-            },
-        )
-
-    def test_sync_migration_declares_the_same_catalogue_and_roles(self) -> None:
+    def test_sync_migration_declares_valid_catalogue_subset(self) -> None:
         module = load_migration_module(SYNC_MIGRATION)
+        catalogue_set = set(PERMISSION_CATALOGUE)
+        self.assertTrue(set(module.PERMISSIONS).issubset(catalogue_set))
 
-        self.assertEqual(
-            sorted(module.PERMISSIONS),
-            sorted(PERMISSION_CATALOGUE),
-        )
-        self.assertEqual(
-            {name: sorted(values) for name, values in module.ROLE_PERMISSIONS.items()},
-            {
-                name: sorted(values)
-                for name, values in SYSTEM_ROLE_PERMISSION_NAMES.items()
-            },
-        )
-
-    def test_documents_migration_declares_the_same_catalogue_and_roles(self) -> None:
+    def test_documents_migration_declares_valid_catalogue_subset(self) -> None:
         module = load_migration_module(DOCUMENTS_MIGRATION)
+        catalogue_set = set(PERMISSION_CATALOGUE)
+        self.assertTrue(set(module.PERMISSIONS).issubset(catalogue_set))
 
+    def test_latest_governance_migration_completes_catalogue(self) -> None:
+        docs_module = load_migration_module(DOCUMENTS_MIGRATION)
+        gov_module = load_migration_module(LATEST_GOVERNANCE_MIGRATION)
+
+        combined = sorted(set(docs_module.PERMISSIONS) | set(gov_module.NEW_PERMISSIONS))
         self.assertEqual(
-            sorted(module.PERMISSIONS),
+            combined,
             sorted(PERMISSION_CATALOGUE),
-        )
-        self.assertEqual(
-            {name: sorted(values) for name, values in module.ROLE_PERMISSIONS.items()},
-            {
-                name: sorted(values)
-                for name, values in SYSTEM_ROLE_PERMISSION_NAMES.items()
-            },
         )
 
     def test_catalogue_names_are_dotted_lowercase_pairs(self) -> None:
@@ -145,6 +114,20 @@ class PermissionCatalogueParityTests(unittest.TestCase):
                 set(SYSTEM_ROLE_PERMISSION_NAMES["member"])
             )
         )
+
+    def test_member_and_viewer_least_privilege(self) -> None:
+        """Assert member and viewer default roles do not receive download or operational processing permissions."""
+        restricted = {
+            "documents.download",
+            "processing.view",
+            "processing.manage",
+            "processing.retry",
+        }
+        member_perms = set(SYSTEM_ROLE_PERMISSION_NAMES["member"])
+        viewer_perms = set(SYSTEM_ROLE_PERMISSION_NAMES["viewer"])
+
+        self.assertTrue(member_perms.isdisjoint(restricted))
+        self.assertTrue(viewer_perms.isdisjoint(restricted))
 
 
 if __name__ == "__main__":

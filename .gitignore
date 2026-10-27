@@ -39,3 +39,7 @@ Thumbs.db
 # Backup / temporary files
 *.bak
 *.tmp
+
+# Local storage and persistent vector store data
+storage_data/
+backend/storage_data/

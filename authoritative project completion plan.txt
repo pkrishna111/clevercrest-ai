@@ -1,0 +1,1222 @@
+CleverCrest AI — Complete Project Module-by-Module Completion Plan
+Project: CleverCrest AI
+Version: 1.0 MVP
+Purpose: Authoritative implementation checklist for completing the backend, integrating the existing frontend, and reaching a fully functional end-to-end MVP.
+0. PROJECT COMPLETION RULES
+These rules apply to every module.
+0.1 Implementation workflow
+For every module:
+1. Inspect existing implementation
+2. Identify exact gap
+3. Design/confirm data contract
+4. Implement backend
+5. Implement migrations
+6. Implement schemas
+7. Implement services
+8. Implement API routes
+9. Implement authorization
+10. Implement tests
+11. Integrate existing frontend
+12. Run backend tests
+13. Run frontend lint/build
+14. Run full application
+15. Manually verify complete module flow
+16. Fix discovered issues
+17. Mark module COMPLETE
+18. Only then move to next module
+
+0.2 Completion rule
+A module is NOT COMPLETE if:
+- database exists but API doesn't
+- API exists but authorization doesn't
+- backend exists but frontend cannot use it
+- UI exists but persistence doesn't
+- happy path works but unauthorized paths are untested
+- tenant isolation is missing
+- errors are not handled
+- migrations are incomplete
+- tests are missing
+- frontend still relies on fake data for that module
+- another unfinished sub-feature is required for the module's documented MVP behavior
+0.3 Security rule
+Every organization-scoped endpoint must enforce:
+Authenticated User
+        ↓
+Organization Membership
+        ↓
+Membership Status
+        ↓
+Permission
+        ↓
+Resource Organization Boundary
+
+Do not rely on frontend authorization.
+0.4 Existing foundation must be preserved
+Do not unnecessarily rewrite:
+- authentication
+- JWT architecture
+- HttpOnly cookie authentication
+- multi-organization membership architecture
+- password hashing
+- email verification
+- password reset
+- existing migration history
+- existing frontend design system
+PHASE 1 — BACKEND FOUNDATION AUDIT & HARDENING
+Module 1 — Existing Foundation Verification
+Objective
+Establish a clean baseline before implementing new business modules.
+Verify
+- FastAPI startup
+- PostgreSQL connection
+- Alembic configuration
+- current migration head
+- environment configuration
+- authentication
+- /auth/me
+- logout
+- email verification
+- password reset
+- organization membership
+- existing tests
+Important current finding
+Current Alembic head is:
+a1b2c3d4e5f6
+
+not the previously recorded 4ad57e06053d.    Pasted text
+Definition of Done
+- backend starts
+- database connects
+- migrations are consistent
+- existing tests pass
+- authentication remains functional
+- no regression introduced
+PHASE 2 — RBAC & ORGANIZATION GOVERNANCE
+Module 2 — RBAC Authorization Engine
+This is our first implementation module.
+Existing
+Already implemented:
+- OrganizationRole
+- Permission
+- RolePermission
+- organization-scoped roles
+- system roles
+- custom-role storage
+- permission seed data
+- membership → organization role relationship
+But there is currently no runtime permission enforcement.    Pasted text    Pasted text
+Implement
+2.1 RBAC schemas
+Create schemas for:
+- RoleCreate
+- RoleUpdate
+- RoleResponse
+- RoleDetailResponse
+- PermissionResponse
+Support:
+name
+description
+permissions
+is_system
+
+is_system must be server-controlled/read-only.
+2.2 RBAC service
+Implement:
+- list roles
+- get role
+- create role
+- update role
+- delete role
+- list permissions
+- assign permissions
+- remove permissions
+2.3 Permission dependency
+Implement reusable:
+require_permission(permission_name)
+
+It should resolve:
+current user
+→ membership
+→ organization role
+→ role permissions
+
+and return 403 when permission is absent.
+2.4 Protect existing organization update
+Replace the current legacy enum authorization on:
+PATCH /organizations/{organization_id}
+
+with:
+organization.manage
+
+The legacy enum remains for compatibility.
+The current implementation uses the legacy enum and does not use the permission tables.    Pasted text
+2.5 Role APIs
+Implement:
+GET    /organizations/{organization_id}/roles
+POST   /organizations/{organization_id}/roles
+GET    /organizations/{organization_id}/roles/{role_id}
+PATCH  /organizations/{organization_id}/roles/{role_id}
+DELETE /organizations/{organization_id}/roles/{role_id}
+
+GET    /organizations/{organization_id}/permissions
+
+2.6 Role deletion safety
+Never allow deletion to cascade into membership deletion.
+If members use the role:
+DELETE role
+→ 409 Conflict
+
+or equivalent controlled response.
+The current FK cascade would otherwise be dangerous.    Pasted text
+2.7 Fix RBAC seed issue
+The current seed migration is not organization-scoped and selects roles by name alone.    Pasted text
+Correct this before custom roles become heavily used.
+2.8 Resolve duplicated permission catalogue
+The permission definitions currently exist in both:
+migration
++
+auth_service
+
+   Pasted text
+Choose one maintainable source-of-truth strategy.
+2.9 Resolve Permission model schema drift
+Migration contains:
+permissions.updated_at
+
+but the SQLAlchemy model doesn't.
+Resolve before creating update functionality.    Pasted text
+Tests
+Must test:
+- role listing
+- role creation
+- duplicate role names within same organization
+- same role name across different organizations
+- role update
+- role deletion
+- role deletion while assigned
+- permission assignment
+- permission removal
+- missing permission → 403
+- member → 403
+- viewer → 403
+- cross-organization → 403
+Definition of Done
+RBAC is not complete until:
+custom role
++
+permission assignment
++
+runtime permission enforcement
++
+safe deletion
++
+organization isolation
++
+tested API
+
+all work.
+PHASE 3 — MEMBER MANAGEMENT
+Module 3 — Organization Members
+The frontend currently has only a placeholder.
+The backend currently has no member APIs.    Pasted text
+3.1 Member listing
+Implement:
+GET /organizations/{organization_id}/members
+
+Return:
+- user
+- email
+- name
+- membership status
+- role
+- role ID
+- joined date
+Support appropriate search/filter if needed by frontend.
+3.2 Invite member
+Existing OrganizationInvitation model exists but has no consuming endpoint.    Pasted text
+Implement:
+POST /organizations/{organization_id}/invitations
+
+Include:
+- email
+- role
+- expiration
+- secure token
+- invitation email
+3.3 Accept invitation
+Implement invitation acceptance flow.
+3.4 Member role assignment
+Implement:
+PATCH /organizations/{organization_id}/members/{member_id}/role
+
+This must use the new OrganizationRole relationship, not the legacy enum.
+3.5 Member lifecycle
+Implement:
+- activate
+- suspend
+- remove/deactivate
+with appropriate permissions.
+3.6 Protection rules
+Do not allow:
+- unauthorized users to manage members
+- cross-organization member manipulation
+- invalid roles
+- assigning roles from another organization
+- unsafe removal of the last organization owner, if applicable to the final ownership model
+Frontend
+Replace Members placeholder with:
+- members table
+- search
+- status
+- role
+- invite
+- role assignment
+- lifecycle actions
+Definition of Done
+A real administrator can:
+view members
+→ invite member
+→ member accepts
+→ assign custom role
+→ suspend/activate/remove
+
+and unauthorized users cannot perform those actions.
+PHASE 4 — ORGANIZATION / DEPARTMENT STRUCTURE
+Module 4 — Organization Management
+Current organization GET/PATCH exists, but this needs to become a proper organization-management module.
+Implement
+- organization profile
+- name
+- description
+- logo URL
+- status
+- settings
+Protect with
+organization.view
+organization.manage
+
+Frontend
+Complete organization section in Settings.
+Module 5 — Departments
+Roadmap explicitly identifies department management as a requirement, while the current RBAC inspection confirms it is missing.    Pasted text
+Implement
+- Department model
+- organization association
+- name
+- description
+- status
+- department manager/owner if required by final design
+- CRUD
+- member association
+Permissions
+Add only the permissions actually required by the final module contract.
+Definition of Done
+Departments are organization-scoped and cannot cross tenant boundaries.
+PHASE 5 — COLLECTION MANAGEMENT
+Module 6 — Collections
+Current frontend has a read-only collection inventory. The backend CRUD is missing.
+Implement model
+Collection:
+id
+organization_id
+name
+description
+owner
+department
+tags
+status
+visibility
+created_at
+updated_at
+
+Use final terminology consistently.
+APIs
+GET
+POST
+GET /{id}
+PATCH /{id}
+DELETE /{id}
+
+Permissions
+Use:
+collections.view
+collections.manage
+
+Rules
+Important product rule:
+Collection membership does NOT automatically grant access.
+
+Frontend
+Replace fixtures with API data.
+Implement:
+- collection list
+- create
+- edit
+- delete
+- owner
+- department
+- tags
+- status/visibility
+Definition of Done
+Collection CRUD persists and respects organization + RBAC boundaries.
+PHASE 6 — DOCUMENT MANAGEMENT
+Module 7 — Document Core
+Current frontend document inventory is fixture-driven.
+Build real backend document infrastructure.
+Implement
+Document:
+id
+organization_id
+collection_id
+owner/uploader
+name
+file_type
+description
+tags
+language
+status
+current_version
+created_at
+updated_at
+expiry
+
+APIs
+- list documents
+- get document
+- upload
+- update metadata
+- replace
+- archive
+- delete
+File handling
+Support MVP intake for:
+- PDF
+- DOCX
+- PPTX
+- TXT
+- images
+- Excel
+Storage strategy must be decided before implementation.
+Do not fake persistent upload.
+Definition of Done
+Uploaded document becomes a real database/resource record and is correctly associated with:
+organization
+collection
+owner
+version
+status
+
+PHASE 7 — DOCUMENT VERSIONS
+Module 8 — Document Versioning
+Implement
+DocumentVersion:
+id
+document_id
+version_number
+file_location
+file_type
+uploaded_by
+created_at
+checksum
+metadata
+
+Rules
+- versions immutable
+- current version pointer
+- replace creates a new version
+- old versions remain auditable
+APIs
+- list versions
+- get version
+- upload replacement
+- select/current version if required
+Definition of Done
+Document replacement never destroys historical version information.
+PHASE 8 — APPROVAL WORKFLOW
+Module 9 — Document Governance / Approval
+Current Approval Queue is frontend-only.
+Implement:
+Status lifecycle
+Draft
+Submitted
+Under Review
+Rejected
+Approved
+Published
+Indexed
+
+Backend entities
+Approval/review record should capture:
+- document/version
+- requester
+- reviewer
+- status
+- comment
+- timestamp
+- decision
+APIs
+- submit
+- queue
+- review
+- approve
+- reject
+- request revision
+- history
+Rules
+Only authorized reviewers can approve/reject.
+Critical rule
+Unapproved document
+        ↓
+MUST NOT
+        ↓
+AI/RAG retrieval
+
+Frontend
+Connect Approval Queue to real API.
+Definition of Done
+Upload
+→ Submit
+→ Review
+→ Approve/Reject
+→ Audit
+
+is persistent.
+PHASE 9 — DOCUMENT PROCESSING
+Module 10 — Processing Jobs
+Current Processing Jobs frontend is a read-only fixture console.
+Implement backend job tracking.
+Job model
+Track:
+document
+version
+status
+current_stage
+started_at
+completed_at
+error
+retry_count
+
+Status
+Pending
+Processing
+OCR
+Chunking
+Embedding
+Completed
+Failed
+Retry
+
+Processing stages
+Upload
+→ Extract
+→ Chunk
+→ Embed
+→ Index
+→ Knowledge Ready
+
+APIs
+- list jobs
+- job detail
+- retry failed job
+Definition of Done
+Document processing status is real and visible.
+PHASE 10 — KNOWLEDGE EXTRACTION & CHUNKING
+Module 11 — Document Processing Engine
+Implement actual extraction for supported file types.
+Extraction
+- PDF
+- DOCX
+- PPTX
+- TXT
+- image OCR
+- Excel where applicable
+Chunking
+Implement:
+- deterministic chunking
+- metadata preservation
+- document/version association
+- collection association
+- organization association
+Critical rule
+Chunks from different organizations must never mix.
+PHASE 11 — VECTOR / EMBEDDING LAYER
+Module 12 — Embeddings
+Implement:
+- embedding provider abstraction
+- embedding generation
+- chunk → embedding mapping
+- model/version metadata
+- failure handling
+Do not expose embedding details to frontend.
+Module 13 — Vector Store
+Choose and implement the final V1 vector-store strategy.
+Potential technology was previously discussed, but it must be confirmed at implementation time rather than blindly assumed.
+Implement:
+- indexing
+- deletion
+- re-indexing
+- metadata filtering
+Mandatory metadata:
+organization_id
+collection_id
+document_id
+document_version_id
+approval_status
+
+PHASE 12 — RETRIEVAL / RAG
+Module 14 — Retrieval Engine
+Implement:
+question
+ ↓
+permission filter
+ ↓
+organization filter
+ ↓
+approved-knowledge filter
+ ↓
+vector retrieval
+ ↓
+authorized chunks
+
+The retrieval engine must enforce:
+tenant boundary
++
+permission boundary
++
+approval boundary
+
+Never retrieve:
+- another organization's documents
+- unauthorized collections
+- unapproved documents
+- rejected documents
+Module 15 — RAG Service
+Implement:
+- retrieval
+- context assembly
+- source metadata
+- prompt construction
+- response generation interface
+Do not expose:
+- chunk IDs
+- embeddings
+- internal scores
+- vector internals
+PHASE 13 — AI ASSISTANT BACKEND
+Module 16 — Conversations
+Implement:
+Conversation
+
+with:
+- user
+- organization
+- title
+- created
+- updated
+APIs:
+- create
+- list history
+- get
+- rename
+- delete
+Module 17 — Messages
+Implement:
+Message
+
+with:
+- conversation
+- role
+- content
+- timestamp
+Support:
+- user message
+- assistant message
+Module 18 — AI Chat
+Implement:
+POST /ai/conversations/{id}/messages
+
+Flow:
+User question
+ ↓
+Authentication
+ ↓
+Organization
+ ↓
+Permission evaluation
+ ↓
+Approved knowledge retrieval
+ ↓
+Prompt construction
+ ↓
+LLM
+ ↓
+Response
+ ↓
+Source metadata
+ ↓
+Persist message
+
+PHASE 14 — PERMISSION-AWARE AI
+Module 19 — AI Authorization
+This is one of the most security-critical modules.
+Before retrieval:
+User
+ ↓
+Organization
+ ↓
+Role
+ ↓
+Permissions
+ ↓
+Accessible collections/documents
+ ↓
+Approved knowledge only
+
+If user lacks access:
+No retrieval
++
+optional access-request pathway
+
+Never retrieve first and filter later.
+Module 20 — AI Response Metadata
+Response should expose only permitted metadata such as:
+Approved organizational knowledge
+Document title
+Version
+Approval status
+Basic confidence/quality indicator
+
+Do not expose confidential source contents unless explicitly permitted.
+PHASE 15 — ACCESS REQUESTS
+Module 21 — Access Request System
+Implement:
+AccessRequest
+
+Fields should cover:
+- requester
+- organization
+- requested collection/resource
+- reason
+- status
+- reviewer
+- decision
+- timestamps
+- decision comment
+Status
+Pending
+Approved
+Rejected
+
+APIs
+Requester:
+- create
+- list
+- view
+Reviewer:
+- list
+- approve
+- reject
+Critical behavior
+Approval must actually change effective authorization.
+It must not merely display:
+Access granted
+
+without changing the underlying permission relationship.
+PHASE 16 — NOTIFICATIONS
+Module 22 — Notification Backend
+Implement notification persistence.
+Types:
+Approval
+Access
+Processing
+System
+
+Fields:
+- user
+- organization
+- type
+- title
+- message
+- read/unread
+- created_at
+APIs
+- list
+- mark read
+- mark all read if required
+- unread count
+Events
+Generate notifications for:
+- approval
+- rejection
+- access granted
+- access rejected
+- processing completion
+- important system events
+PHASE 17 — AUDIT LOGGING
+Module 23 — Audit System
+Implement persistent audit records.
+Capture important actions including:
+Authentication/security
+- login
+- logout
+- password changes
+- verification
+Organization
+- organization changes
+Members
+- invitation
+- role changes
+- suspension
+- removal
+RBAC
+- role creation
+- role update
+- role deletion
+- permission assignment
+Knowledge
+- upload
+- replacement
+- submission
+- approval
+- rejection
+- publication
+- deletion
+Access
+- access request
+- approval
+- rejection
+AI/security
+- AI request if required by final audit design
+Rules
+Audit logs must be:
+- organization-scoped
+- immutable
+- timestamped
+- actor-associated
+PHASE 18 — DASHBOARD
+Module 24 — Real Dashboard
+Replace fixture dashboard values with backend data.
+Metrics:
+Document count
+Collection count
+User count
+Pending approvals
+Processing status
+Basic AI usage
+
+All metrics must respect organization boundaries.
+PHASE 19 — MANAGEMENT SEARCH
+Module 25 — Real Search
+Replace local fixtures.
+Search:
+Documents
+Collections
+Users
+Roles
+
+Support:
+- query
+- type filter
+- organization scope
+Do not turn this into global semantic enterprise search yet.
+PHASE 20 — SETTINGS
+Module 26 — Complete Settings
+Connect Settings to backend.
+Account
+- user profile
+- email
+- status
+- verification
+Organization
+- name
+- description
+- logo
+- settings
+Security
+- password change
+- session/logout
+Preferences
+- notification preferences
+- AI settings if required
+- theme remains frontend-controlled
+PHASE 21 — FRONTEND-BACKEND INTEGRATION PASS
+Module 27 — Replace Remaining Fixtures
+At this point, systematically eliminate frontend fixtures from production flows.
+Replace:
+documentsApi fixtures
+collectionsApi fixtures
+approval fixtures
+processing fixtures
+audit fixtures
+notification fixtures
+search fixtures
+member fixtures
+role fixtures
+access-request fixtures
+dashboard fixtures
+AI mock service
+
+with real backend APIs.
+Do not remove useful frontend empty/loading/error states.
+PHASE 22 — AUTHORIZATION FRONTEND INTEGRATION
+Module 28 — Permission-Aware UI
+After backend authorization is real:
+Expose appropriate user context from backend.
+Potential /auth/me response:
+user
+organization/membership context
+role
+permissions
+
+Then frontend can conditionally show:
+- management controls
+- approval controls
+- member management
+- role management
+- collection management
+- audit access
+But:
+UI hiding is convenience only. Backend authorization remains authoritative.
+
+PHASE 23 — END-TO-END KNOWLEDGE LIFECYCLE
+Module 29 — Complete Knowledge Lifecycle
+This is the most important integration milestone.
+Verify:
+User
+ ↓
+Organization
+ ↓
+Membership
+ ↓
+Role
+ ↓
+Permission
+ ↓
+Collection
+ ↓
+Document upload
+ ↓
+Document version
+ ↓
+Approval
+ ↓
+Processing
+ ↓
+Chunking
+ ↓
+Embedding
+ ↓
+Index
+ ↓
+Authorized retrieval
+ ↓
+AI response
+ ↓
+Source metadata
+ ↓
+Audit
+ ↓
+Notification
+
+No fake/mock step should remain in this production path.
+PHASE 24 — SECURITY HARDENING
+Module 30 — Tenant Isolation Audit
+Test every organization-scoped resource.
+Attempt:
+Organization A user
+→ Organization B resource
+
+Expected:
+403 / 404 according to endpoint policy
+
+Test:
+- collections
+- documents
+- versions
+- members
+- roles
+- access requests
+- notifications
+- audit logs
+- conversations
+- messages
+- processing jobs
+Module 31 — RBAC Security Audit
+For each permission:
+Allowed user → succeeds
+Unauthorized user → 403
+Different organization → denied
+Suspended membership → denied
+Removed membership → denied
+Inactive organization → denied
+Suspended organization → denied
+
+Module 32 — Knowledge Security Audit
+Verify:
+Unapproved document → not retrievable
+Rejected document → not retrievable
+Unauthorized collection → not retrievable
+Other tenant document → not retrievable
+
+PHASE 25 — TESTING
+Module 33 — Backend Test Completion
+Build comprehensive tests covering:
+Authentication
+Already largely covered; preserve existing tests.
+RBAC
+- roles
+- permissions
+- assignments
+- enforcement
+- isolation
+Members
+- invite
+- accept
+- lifecycle
+- role assignment
+Collections
+- CRUD
+- authorization
+- tenant isolation
+Documents
+- upload
+- metadata
+- versions
+- deletion
+- ownership
+Approval
+- workflow
+- authorization
+- decisions
+Processing
+- lifecycle
+- failures
+- retry
+Access Requests
+- create
+- approve
+- reject
+- permission change
+Notifications
+- generation
+- unread/read
+Audit
+- event generation
+- organization isolation
+AI
+- conversations
+- messages
+- permission-aware retrieval
+- approved-only retrieval
+PHASE 26 — FRONTEND FINAL QA
+Module 34 — Complete UI Acceptance
+Verify every MVP screen:
+1. Login
+2. Register
+3. Email Verification
+4. Dashboard
+5. AI Assistant
+6. Collections
+7. Collection Details
+8. Documents
+9. Upload Document
+10. Approval Queue
+11. Processing Jobs
+12. Members
+13. Roles & Permissions
+14. Access Requests
+15. Notifications
+16. Audit Logs
+17. Settings
+
+These correspond to the documented MVP screen set.
+PHASE 27 — RESPONSIVE / ACCESSIBILITY QA
+Module 35 — UI Quality
+Verify:
+- desktop
+- tablet
+- mobile
+- keyboard navigation
+- focus states
+- semantic HTML
+- labels
+- error announcements
+- status not communicated through color alone
+- dark mode
+- light mode
+- 760px breakpoint convention
+PHASE 28 — PRODUCTION HARDENING
+Module 36 — API Hardening
+Check:
+- validation
+- error responses
+- transaction boundaries
+- rollback behavior
+- duplicate handling
+- race conditions
+- pagination
+- rate limiting where needed
+- file validation
+- upload limits
+- authorization consistency
+Module 37 — Database Hardening
+Check:
+- indexes
+- foreign keys
+- unique constraints
+- cascade behavior
+- orphan prevention
+- migration reproducibility
+- migration from clean database
+- migration from existing development database
+Module 38 — Configuration / Secrets
+Verify:
+- .env
+- database credentials
+- JWT secret
+- SMTP credentials
+- LLM/API keys
+- vector-store configuration
+- upload/storage configuration
+No secrets committed to Git.
+PHASE 29 — FINAL SYSTEM ACCEPTANCE
+Module 39 — Full System Test
+Start:
+PostgreSQL
+Backend
+Frontend
+
+Then execute a real scenario.
+Scenario
+Create organization
+        ↓
+Owner account
+        ↓
+Create custom Reviewer role
+        ↓
+Assign review/approval permissions
+        ↓
+Invite reviewer
+        ↓
+Reviewer accepts
+        ↓
+Contributor uploads document
+        ↓
+Submit document
+        ↓
+Reviewer sees approval queue
+        ↓
+Reviewer approves
+        ↓
+Processing starts
+        ↓
+Document processed
+        ↓
+Knowledge indexed
+        ↓
+Authorized user asks AI
+        ↓
+AI retrieves approved knowledge
+        ↓
+Answer returned
+        ↓
+Source metadata displayed
+        ↓
+Audit record created
+        ↓
+Notification generated
+
+Then test the negative case:
+Unauthorized user
+        ↓
+Attempts restricted resource
+        ↓
+Backend rejects
+        ↓
+Document never reaches RAG
+
+FINAL COMPLETION CRITERIA
+CleverCrest AI Version 1.0 should only be considered COMPLETE when all of these are true:
+[ ] Authentication works
+[ ] Multi-tenancy works
+[ ] Organization membership works
+[ ] RBAC works at runtime
+[ ] Custom roles work
+[ ] Permissions work
+[ ] Member management works
+[ ] Departments work
+[ ] Collection CRUD works
+[ ] Document management works
+[ ] Document versions work
+[ ] Approval workflow works
+[ ] Processing jobs work
+[ ] Document extraction works
+[ ] Chunking works
+[ ] Embeddings work
+[ ] Vector indexing works
+[ ] Permission-aware retrieval works
+[ ] Conversations work
+[ ] Messages work
+[ ] AI Assistant works
+[ ] Access requests work
+[ ] Notifications work
+[ ] Audit logs work
+[ ] Dashboard uses real data
+[ ] Search uses real data
+[ ] Settings uses real organization data
+[ ] Frontend fixtures removed from production paths
+[ ] Tenant isolation tested
+[ ] RBAC security tested
+[ ] Approved-only retrieval tested
+[ ] Backend tests pass
+[ ] Frontend lint passes
+[ ] Frontend build passes
+[ ] Full project runs
+[ ] Full user workflow manually tested
+[ ] Mobile/responsive QA complete
+[ ] Accessibility QA complete
+[ ] Production configuration reviewed
+
+One important architectural decision we must resolve first
+The inspection found one issue that cannot simply be coded around:
+OrganizationMembership currently has two role representations:
+legacy:
+OrganizationMembership.role
+        ↓
+owner/admin/member/viewer
+
+new:
+OrganizationMembership.organization_role_id
+        ↓
+OrganizationRole
+        ↓
+custom roles
+
+These can diverge. More importantly, custom roles such as Reviewer cannot be represented by the old enum.    Pasted text
+So our first actual implementation task should be RBAC architecture resolution + implementation, not Members or Collections.
+The inspection also identified the dangerous role-deletion cascade and the unscoped seed mapping, which should be fixed as part of RBAC rather than carried into later modules.    Pasted text
+Therefore our immediate sequence is:
+RBAC foundation cleanup
+        ↓
+RBAC authorization engine
+        ↓
+Role & Permission APIs
+        ↓
+RBAC tests
+        ↓
+Run backend
+        ↓
+Connect Roles & Permissions frontend
+        ↓
+Run full project
+        ↓
+Manually test RBAC flow
+        ↓
+MARK RBAC COMPLETE
+        ↓
+Members
+        ↓
+Departments
+        ↓
+Collections
+...

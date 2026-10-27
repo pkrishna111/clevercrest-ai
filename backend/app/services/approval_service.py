@@ -53,19 +53,44 @@ def is_version_eligible_for_retrieval(version: DocumentVersion, doc: Document | 
     Unapproved, pending, under review, rejected, or revision-requested documents
     MUST NOT be eligible for knowledge retrieval.
     Only versions with status 'approved', 'published', or 'indexed' belonging to an
-    'active' (non-archived) document are eligible.
+    active (non-archived) document are eligible.
+    If the document tracks active_knowledge_version_id or published_version_id, only
+    that pointer's matching version is eligible.
     """
-    if doc is not None and doc.status == DocumentStatus.ARCHIVED:
-        return False
-    if hasattr(version, "document") and version.document is not None and version.document.status == DocumentStatus.ARCHIVED:
-        return False
+    parent_doc = doc if doc is not None else getattr(version, "document", None)
+    if parent_doc is not None:
+        if getattr(parent_doc, "status", None) == DocumentStatus.ARCHIVED:
+            return False
+
+        doc_approval = getattr(parent_doc, "approval_status", None)
+        published_ver_id = getattr(parent_doc, "published_version_id", None)
+        active_ver_id = getattr(parent_doc, "active_knowledge_version_id", None)
+        ver_id = getattr(version, "id", None)
+
+        # A document in draft/review/rejected status without published knowledge is ineligible
+        if doc_approval is not None and doc_approval in (
+            ReviewStatus.DRAFT.value,
+            ReviewStatus.SUBMITTED.value,
+            ReviewStatus.UNDER_REVIEW.value,
+            ReviewStatus.REJECTED.value,
+            ReviewStatus.REVISION_REQUESTED.value,
+        ):
+            if published_ver_id is None and active_ver_id is None:
+                return False
+
+        if active_ver_id is not None and ver_id is not None:
+            if active_ver_id != ver_id:
+                return False
+        elif published_ver_id is not None and ver_id is not None:
+            if published_ver_id != ver_id:
+                return False
 
     approved_statuses = {
         ReviewStatus.APPROVED.value,
         ReviewStatus.PUBLISHED.value,
         ReviewStatus.INDEXED.value,
     }
-    return version.approval_status in approved_statuses
+    return getattr(version, "approval_status", None) in approved_statuses
 
 
 # ---------------------------------------------------------------------------
@@ -675,7 +700,7 @@ def decide_review(
     prev_status = review.status
 
     if clean_action == "approve":
-        to_status = ReviewStatus.APPROVED.value
+        to_status = ReviewStatus.PUBLISHED.value
         decision_val = ReviewDecision.APPROVE.value
     elif clean_action == "reject":
         to_status = ReviewStatus.REJECTED.value
@@ -697,8 +722,17 @@ def decide_review(
         version.approval_status = to_status
 
     doc = db.get(Document, review.document_id)
-    if doc and doc.current_version_id == review.version_id:
-        doc.approval_status = to_status
+    if doc:
+        if clean_action == "approve":
+            doc.published_version_id = review.version_id
+            doc.approval_status = ReviewStatus.PUBLISHED.value
+            # If no active knowledge version was set yet (initial publication), set it;
+            # if an active version already exists (e.g. v1), preserve it so it remains
+            # the active knowledge version until future indexing activation promotes v2!
+            if getattr(doc, "active_knowledge_version_id", None) is None:
+                doc.active_knowledge_version_id = review.version_id
+        elif doc.current_version_id == review.version_id:
+            doc.approval_status = to_status
         doc.updated_at = now
 
     # Record event
@@ -709,7 +743,7 @@ def decide_review(
         document_id=review.document_id,
         version_id=review.version_id,
         actor_id=user_id,
-        action=clean_action,
+        action="approve_and_publish" if clean_action == "approve" else clean_action,
         from_status=prev_status,
         to_status=to_status,
         comment=trimmed_comment or f"Decision: {clean_action}",
@@ -718,6 +752,7 @@ def decide_review(
     db.add(event)
 
     # Initialize persistent processing job upon approval
+    proc_job = None
     if clean_action == "approve":
         from app.models.processing_job import ProcessingJob, ProcessingJobStatus, ProcessingStage
         existing_job = (
@@ -739,8 +774,22 @@ def decide_review(
                 updated_at=now,
             )
             db.add(proc_job)
+        else:
+            proc_job = existing_job
 
     db.commit()
+
+    # Execute processing pipeline automatically after publication transaction commits
+    if clean_action == "approve" and proc_job is not None:
+        try:
+            from app.services import processing_service
+            processing_service.execute_processing_pipeline(
+                db=db,
+                organization_id=organization_id,
+                job_id=proc_job.id,
+            )
+        except Exception as proc_err:
+            logger.error("Automatic post-publication processing execution failed: %s", proc_err)
 
     return get_document_review_detail(db, organization_id, document_id, version_id=review.version_id)
 
@@ -772,6 +821,14 @@ def resubmit_review(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Review record not found.",
+        )
+
+    # Ownership check: Only original submission requester may resubmit revisions.
+    # Organization administrators do not bypass this ownership rule.
+    if review.requester_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Separation of ownership enforced: only the original submission requester may resubmit revisions for this document.",
         )
 
     if review.status != ReviewStatus.REVISION_REQUESTED.value:
@@ -849,6 +906,16 @@ def publish_document_version(
             detail="Review record not found.",
         )
 
+    if review.status == ReviewStatus.PUBLISHED.value:
+        return get_document_review_detail(
+            db=db,
+            organization_id=organization_id,
+            document_id=document_id,
+            version_id=version_id,
+            current_user_id=user_id,
+            can_review_or_manage=True,
+        )
+
     if review.status != ReviewStatus.APPROVED.value:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -866,8 +933,11 @@ def publish_document_version(
         version.approval_status = ReviewStatus.PUBLISHED.value
 
     doc = db.get(Document, review.document_id)
-    if doc and doc.current_version_id == review.version_id:
+    if doc:
+        doc.published_version_id = review.version_id
         doc.approval_status = ReviewStatus.PUBLISHED.value
+        if getattr(doc, "active_knowledge_version_id", None) is None:
+            doc.active_knowledge_version_id = review.version_id
         doc.updated_at = now
 
     event = DocumentReviewEvent(
@@ -884,6 +954,39 @@ def publish_document_version(
         created_at=now,
     )
     db.add(event)
+
+    from app.models.processing_job import ProcessingJob, ProcessingJobStatus, ProcessingStage
+    proc_job = (
+        db.query(ProcessingJob)
+        .filter(ProcessingJob.document_version_id == review.version_id)
+        .first()
+    )
+    if not proc_job:
+        proc_job = ProcessingJob(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            document_id=review.document_id,
+            document_version_id=review.version_id,
+            status=ProcessingJobStatus.PENDING.value,
+            current_stage=ProcessingStage.UPLOAD.value,
+            retry_count=0,
+            attempt_history=[],
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(proc_job)
+
     db.commit()
+
+    if proc_job is not None:
+        try:
+            from app.services import processing_service
+            processing_service.execute_processing_pipeline(
+                db=db,
+                organization_id=organization_id,
+                job_id=proc_job.id,
+            )
+        except Exception as proc_err:
+            logger.error("Post-publish processing execution failed: %s", proc_err)
 
     return get_document_review_detail(db, organization_id, document_id, version_id=review.version_id)

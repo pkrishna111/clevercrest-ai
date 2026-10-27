@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, RefreshCw, ShieldAlert } from 'lucide-react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  X,
+  XCircle,
+} from 'lucide-react'
 import { routePaths } from '../../app/router/routes'
 import {
   getProcessingJobs,
@@ -9,7 +20,7 @@ import {
 } from './processingJobsApi'
 import { ProcessingJobsTable } from './components/ProcessingJobsTable'
 
-type StatusFilter = 'all' | 'pending' | 'running' | 'failed' | 'completed'
+type StatusFilter = 'all' | 'pending' | 'running' | 'completed' | 'failed'
 
 type ProcessingJobsRenderState =
   | { kind: 'loading' }
@@ -28,10 +39,10 @@ type ProcessingJobsRenderState =
 export function ProcessingJobsPage() {
   const [state, setState] = useState<ProcessingJobsRenderState>({ kind: 'loading' })
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [searchQuery, setSearchQuery] = useState<string>('')
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-
   const [reloadIndex, setReloadIndex] = useState(0)
 
   const handleRefresh = useCallback(() => {
@@ -84,13 +95,29 @@ export function ProcessingJobsPage() {
     }
   }
 
+  // Filter jobs by real-time search query
+  const filteredJobs = useMemo(() => {
+    if (state.kind !== 'success') return []
+    if (!searchQuery.trim()) return state.jobs
+    const q = searchQuery.toLowerCase().trim()
+    return state.jobs.filter((j) => {
+      return (
+        j.documentName.toLowerCase().includes(q) ||
+        j.collectionName.toLowerCase().includes(q) ||
+        j.fileType.toLowerCase().includes(q) ||
+        j.version.toLowerCase().includes(q) ||
+        j.currentStage.toLowerCase().includes(q)
+      )
+    })
+  }, [state, searchQuery])
+
   return (
     <section className="processing-jobs-page" aria-labelledby="processing-jobs-title">
       <header className="processing-jobs-header">
         <div className="crest-divider" aria-hidden="true"><span /><span /></div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
           <div>
-            <p className="eyebrow">Operations</p>
+            <p className="eyebrow">Document Intelligence Operations</p>
             <h1 id="processing-jobs-title" className="processing-jobs-title">Processing Jobs</h1>
           </div>
           <button
@@ -105,11 +132,12 @@ export function ProcessingJobsPage() {
           </button>
         </div>
         <p className="processing-jobs-subheading">
-          Every approved document version moves through a multi-stage processing pipeline
-          (Extract, Chunk, Embed, Index) before becoming retrievable organizational knowledge.
+          Every approved document version moves through a multi-stage deterministic processing engine
+          (Extract, Chunk, Embed, Index) before becoming accessible organizational knowledge.
         </p>
       </header>
 
+      {/* Action Feedback Notices */}
       {actionSuccess && (
         <div className="collections-notice collections-notice-success" role="status" style={{ margin: 'var(--space-3) 0 var(--space-4)' }}>
           <p className="eyebrow">Success</p>
@@ -124,12 +152,14 @@ export function ProcessingJobsPage() {
         </div>
       )}
 
+      {/* Loading State */}
       {state.kind === 'loading' && (
-        <p className="processing-jobs-state" role="status" aria-live="polite">
-          Loading processing jobs…
-        </p>
+        <div className="processing-jobs-state" role="status" aria-live="polite">
+          <p>Loading processing queue and operational metrics…</p>
+        </div>
       )}
 
+      {/* Forbidden State */}
       {state.kind === 'forbidden' && (
         <div
           className="foundation-card"
@@ -153,6 +183,7 @@ export function ProcessingJobsPage() {
         </div>
       )}
 
+      {/* Error State */}
       {state.kind === 'error' && (
         <div className="processing-jobs-state processing-jobs-state-error" role="alert" aria-live="assertive">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 'var(--space-2)' }}>
@@ -163,46 +194,167 @@ export function ProcessingJobsPage() {
         </div>
       )}
 
+      {/* Success State */}
       {state.kind === 'success' && (
         <>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
-            <p className="eyebrow processing-jobs-summary" style={{ margin: 0 }}>
-              {`${state.total} ${state.total === 1 ? 'job' : 'jobs'} · ${state.queuedCount} queued · ${state.runningCount} in progress · ${state.failedCount} failed · ${state.completedCount} completed`}
-            </p>
+          {/* Operational KPI Metric Summary Cards */}
+          <div className="processing-metrics-grid" role="region" aria-label="Operational job statistics">
+            <button
+              type="button"
+              className={`processing-kpi-card ${statusFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('all')}
+              title="Show all jobs"
+            >
+              <div className="processing-kpi-head">
+                <span className="processing-kpi-label">Total Jobs</span>
+                <Layers size={16} className="processing-kpi-icon" />
+              </div>
+              <span className="processing-kpi-val">{state.total}</span>
+              <span className="processing-kpi-sub">Across all statuses</span>
+            </button>
+
+            <button
+              type="button"
+              className={`processing-kpi-card ${statusFilter === 'pending' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('pending')}
+              title="Filter by queued jobs"
+            >
+              <div className="processing-kpi-head">
+                <span className="processing-kpi-label">Queued</span>
+                <Clock size={16} className="processing-kpi-icon" style={{ color: 'var(--color-clay)' }} />
+              </div>
+              <span className="processing-kpi-val" style={{ color: 'var(--color-clay)' }}>
+                {state.queuedCount}
+              </span>
+              <span className="processing-kpi-sub">Pending pipeline execution</span>
+            </button>
+
+            <button
+              type="button"
+              className={`processing-kpi-card ${statusFilter === 'running' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('running')}
+              title="Filter by in-progress jobs"
+            >
+              <div className="processing-kpi-head">
+                <span className="processing-kpi-label">In Progress</span>
+                <Loader2 size={16} className="processing-kpi-icon" style={{ color: 'var(--color-sage)' }} />
+              </div>
+              <span className="processing-kpi-val" style={{ color: 'var(--color-sage)' }}>
+                {state.runningCount}
+              </span>
+              <span className="processing-kpi-sub">Extracting, chunking & indexing</span>
+            </button>
+
+            <button
+              type="button"
+              className={`processing-kpi-card ${statusFilter === 'completed' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('completed')}
+              title="Filter by completed jobs"
+            >
+              <div className="processing-kpi-head">
+                <span className="processing-kpi-label">Completed</span>
+                <CheckCircle2 size={16} className="processing-kpi-icon" style={{ color: 'var(--color-success)' }} />
+              </div>
+              <span className="processing-kpi-val" style={{ color: 'var(--color-success)' }}>
+                {state.completedCount}
+              </span>
+              <span className="processing-kpi-sub">Knowledge ready</span>
+            </button>
+
+            <button
+              type="button"
+              className={`processing-kpi-card ${statusFilter === 'failed' ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter('failed')}
+              title="Filter by failed jobs"
+            >
+              <div className="processing-kpi-head">
+                <span className="processing-kpi-label">Failed</span>
+                <XCircle size={16} className="processing-kpi-icon" style={{ color: 'var(--color-critical)' }} />
+              </div>
+              <span className="processing-kpi-val" style={{ color: 'var(--color-critical)' }}>
+                {state.failedCount}
+              </span>
+              <span className="processing-kpi-sub">Require retry or remediation</span>
+            </button>
+          </div>
+
+          {/* Search & Status Tab Toolbar */}
+          <div className="processing-toolbar">
+            <div className="processing-search-box">
+              <Search size={15} className="processing-search-icon" />
+              <input
+                type="text"
+                className="processing-search-input"
+                placeholder="Search jobs by document name, collection, or stage…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search processing jobs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="processing-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search query"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
 
             <div className="documents-filters" role="group" aria-label="Filter jobs by status">
-              {(['all', 'pending', 'running', 'failed', 'completed'] as StatusFilter[]).map((f) => (
+              {(
+                [
+                  ['all', 'All'],
+                  ['pending', 'Queued'],
+                  ['running', 'In Progress'],
+                  ['completed', 'Completed'],
+                  ['failed', 'Failed'],
+                ] as const
+              ).map(([filterKey, label]) => (
                 <button
-                  key={f}
+                  key={filterKey}
                   type="button"
-                  className={`documents-filter-btn ${statusFilter === f ? 'is-active' : ''}`}
-                  onClick={() => setStatusFilter(f)}
+                  className={`documents-filter-btn ${statusFilter === filterKey ? 'is-active' : ''}`}
+                  onClick={() => setStatusFilter(filterKey as StatusFilter)}
                 >
-                  {f.charAt(0).toUpperCase() + f.slice(1)}
+                  {label}
                 </button>
               ))}
             </div>
           </div>
 
-          {state.jobs.length === 0 ? (
+          {/* Jobs Table or Empty State */}
+          {filteredJobs.length === 0 ? (
             <div className="processing-jobs-empty">
-              <p className="eyebrow">Nothing in the queue</p>
+              <p className="eyebrow">No jobs found</p>
               <p>
-                No processing jobs found. Documents enter processing once submitted and approved
-                through governance review.
+                {searchQuery
+                  ? `No processing jobs matched the search query "${searchQuery}".`
+                  : 'No processing jobs found for the selected filter.'}
               </p>
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="upload-button-secondary"
+                  onClick={() => setSearchQuery('')}
+                  style={{ marginTop: 'var(--space-2)' }}
+                >
+                  Clear search
+                </button>
+              )}
             </div>
           ) : (
             <ProcessingJobsTable
-              jobs={state.jobs}
+              jobs={filteredJobs}
               onRetry={handleRetry}
               retryingJobId={retryingJobId}
             />
           )}
 
           <p className="processing-jobs-footnote">
-            CleverCrest Processing Engine — Document processing runs asynchronously upon governance approval.
-            Sequential operational stages: Upload → Extract → Chunk → Embed → Index → Knowledge Ready.
+            CleverCrest Processing Engine — Document processing executes multi-stage extraction,
+            normalization, and structure-aware chunking with deterministic provenance tracking.
           </p>
         </>
       )}

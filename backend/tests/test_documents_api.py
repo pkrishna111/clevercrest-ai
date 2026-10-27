@@ -235,6 +235,20 @@ class DocumentsApiTests(OrganizationApiTestCase):
         self.db.commit()
         return mem
 
+    def _publish_doc_for_test(self, doc_id: str | uuid.UUID) -> None:
+        db = TestSessionLocal()
+        try:
+            doc = db.get(Document, uuid.UUID(str(doc_id)))
+            if doc:
+                doc.approval_status = "published"
+                doc.published_version_id = doc.current_version_id
+                doc.active_knowledge_version_id = doc.current_version_id
+                for v in doc.versions:
+                    v.approval_status = "published"
+                db.commit()
+        finally:
+            db.close()
+
 
     # =========================================================================
     # A. Core Persistence, CRUD, and Storage Verification
@@ -584,6 +598,7 @@ class DocumentsApiTests(OrganizationApiTestCase):
     def test_viewer_can_read_and_download_but_cannot_manage(self) -> None:
         up = self._upload_test_document(name="Viewer Read Doc")
         doc_id = up.json()["document"]["id"]
+        self._publish_doc_for_test(doc_id)
 
         self._authenticate(self.viewer_user)
 
@@ -919,6 +934,7 @@ class DocumentsApiTests(OrganizationApiTestCase):
     def test_member_role_has_view_only_access(self) -> None:
         up = self._upload_test_document(name="Member View Only Doc")
         doc_id = up.json()["document"]["id"]
+        self._publish_doc_for_test(doc_id)
 
         self._authenticate(self.member_user)
 
@@ -1458,6 +1474,7 @@ class DocumentsApiTests(OrganizationApiTestCase):
         up = self._upload_document(VALID_PDF_BYTES, "policy.pdf")
         doc_id = up.json()["document"]["id"]
         self._replace_document(doc_id, VALID_PDF_BYTES + b"\n%v2", "policy_v2.pdf")
+        self._publish_doc_for_test(doc_id)
 
         v_res = self.client.get(f"/organizations/{self.organization.id}/documents/{doc_id}/versions").json()
         v1_id = v_res["versions"][1]["id"]

@@ -1,24 +1,32 @@
-"""Processing job service implementation for CleverCrest AI (Module 10).
+"""Processing job service implementation for CleverCrest AI (Modules 10 & 11).
 
-Manages the lifecycle, queuing, metrics, stage progression, and retries of
-document processing jobs. Enforces strict multi-tenant boundaries and
-exact version integrity.
+Manages the lifecycle, queuing, metrics, stage progression, deterministic extraction,
+structure-aware chunking, chunk persistence, and retries of document processing jobs.
+Enforces strict multi-tenant boundaries and exact version integrity.
 """
 
 from datetime import datetime, timezone
+import logging
+import re
 from typing import Any
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import desc
+from sqlalchemy import delete, desc, func
 from sqlalchemy.orm import Session
 
+from app.core.storage import StorageError, get_storage_backend
 from app.models.document import Document, DocumentVersion
+from app.models.document_chunk import DocumentChunk
 from app.models.document_review import ReviewStatus
 from app.models.processing_job import (
     ProcessingJob,
     ProcessingJobStatus,
     ProcessingStage,
+)
+from app.schemas.document_chunk import (
+    DocumentChunkListResponse,
+    DocumentChunkResponse,
 )
 from app.schemas.processing_job import (
     ProcessingJobDetailResponse,
@@ -26,6 +34,27 @@ from app.schemas.processing_job import (
     ProcessingJobResponse,
     ProcessingStageResponse,
 )
+from app.services.chunking import StructureAwareChunker
+from app.services.embedding import (
+    EmbeddingError,
+    EmbeddingProviderError,
+    EmbeddingService,
+)
+from app.services.vector_store import (
+    VectorIndexService,
+    VectorStoreError,
+)
+from app.services.extraction import (
+    CorruptedFileError,
+    EmptyDocumentError,
+    ExtractorFactory,
+    OcrExecutionError,
+    OcrUnavailableError,
+    PasswordProtectedFileError,
+    UnsupportedFileTypeError,
+)
+
+logger = logging.getLogger(__name__)
 
 STAGE_DEFINITIONS: tuple[tuple[str, str], ...] = (
     (ProcessingStage.UPLOAD.value, "Upload"),
@@ -39,6 +68,28 @@ STAGE_DEFINITIONS: tuple[tuple[str, str], ...] = (
 STAGE_ORDER: list[str] = [stage_id for stage_id, _ in STAGE_DEFINITIONS]
 
 
+def _sanitize_error_message(message: str, error_code: str) -> str:
+    """Sanitize error messages to eliminate local filesystem paths, internal stack traces, and sensitive details."""
+    if error_code == "ERR_STORAGE_READ_FAILED":
+        return "Storage read failed: file content could not be retrieved from storage."
+
+    # Take first line only to avoid multi-line stack trace leaks
+    lines = [ln.strip() for ln in message.strip().splitlines() if ln.strip()]
+    first_line = lines[0] if lines else "Operation failed"
+
+    # Redact Windows drives and paths (e.g., C:\foo\bar or H:\KP Folder\...)
+    sanitized = re.sub(r"[a-zA-Z]:\\[^:\n\r\t\"']+", "[redacted_path]", first_line)
+    # Redact Unix absolute paths (e.g., /home/... or /storage_data/...)
+    sanitized = re.sub(r"(?:/[a-zA-Z0-9_\.\-]+){2,}", "[redacted_path]", sanitized)
+    # Redact database connection URIs
+    sanitized = re.sub(r"(sqlite|postgres|postgresql|http|https)://[^\s]+", "[redacted_uri]", sanitized)
+    # Redact sensitive token, bearer, or password patterns
+    sanitized = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", sanitized)
+    sanitized = re.sub(r"(?i)(key|token|secret|password)\s*[:=]\s*\S+", r"\1=[redacted]", sanitized)
+
+    return sanitized
+
+
 def _build_stages(job_status: str, current_stage: str) -> list[ProcessingStageResponse]:
     """Calculate the presentation state for each of the six processing stages."""
     stages: list[ProcessingStageResponse] = []
@@ -46,7 +97,10 @@ def _build_stages(job_status: str, current_stage: str) -> list[ProcessingStageRe
 
     for idx, (stage_id, label) in enumerate(STAGE_DEFINITIONS):
         if job_status == ProcessingJobStatus.COMPLETED.value:
-            state = "completed"
+            if idx <= current_index:
+                state = "completed"
+            else:
+                state = "upcoming"
         elif job_status == ProcessingJobStatus.FAILED.value:
             if idx < current_index:
                 state = "completed"
@@ -80,7 +134,13 @@ def _build_stages(job_status: str, current_stage: str) -> list[ProcessingStageRe
     return stages
 
 
-def _to_job_response(job: ProcessingJob) -> ProcessingJobResponse:
+def _to_job_response(
+    job: ProcessingJob,
+    current_user_id: uuid.UUID | None = None,
+    can_manage: bool = False,
+    can_upload: bool = False,
+    can_retry_perm: bool = False,
+) -> ProcessingJobResponse:
     """Map a ProcessingJob ORM instance to a ProcessingJobResponse schema."""
     doc = job.document
     ver = job.version
@@ -105,6 +165,16 @@ def _to_job_response(job: ProcessingJob) -> ProcessingJobResponse:
     ):
         active_stage = next((s for s in stages if s.state == "current"), None)
 
+    is_owner = bool(doc and current_user_id and doc.created_by_user_id == current_user_id)
+    can_execute = (job.status in (ProcessingJobStatus.PENDING.value, ProcessingJobStatus.RETRY.value)) and (
+        can_manage or (can_upload and is_owner)
+    )
+    can_retry = (
+        job.status == ProcessingJobStatus.FAILED.value
+        and job.retry_count < 5
+        and can_retry_perm
+    )
+
     return ProcessingJobResponse(
         id=job.id,
         organization_id=job.organization_id,
@@ -121,6 +191,9 @@ def _to_job_response(job: ProcessingJob) -> ProcessingJobResponse:
         stages=stages,
         retry_count=job.retry_count,
         error_message=job.error_message,
+        is_owner=is_owner,
+        can_execute=can_execute,
+        can_retry=can_retry,
         started_at=job.started_at,
         completed_at=job.completed_at,
         created_at=job.created_at,
@@ -208,6 +281,10 @@ def list_processing_jobs(
     document_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
+    current_user_id: uuid.UUID | None = None,
+    can_manage: bool = False,
+    can_upload: bool = False,
+    can_retry_perm: bool = False,
 ) -> ProcessingJobListResponse:
     """List processing jobs scoped to an organization with queue metrics."""
     base_query = db.query(ProcessingJob).filter(ProcessingJob.organization_id == organization_id)
@@ -260,7 +337,16 @@ def list_processing_jobs(
         .all()
     )
 
-    job_responses = [_to_job_response(j) for j in paginated_jobs]
+    job_responses = [
+        _to_job_response(
+            j,
+            current_user_id=current_user_id,
+            can_manage=can_manage,
+            can_upload=can_upload,
+            can_retry_perm=can_retry_perm,
+        )
+        for j in paginated_jobs
+    ]
 
     return ProcessingJobListResponse(
         jobs=job_responses,
@@ -280,6 +366,7 @@ def get_processing_job_detail(
     current_user_id: uuid.UUID | None = None,
     can_manage: bool = False,
     can_upload: bool = False,
+    can_retry_perm: bool = False,
 ) -> ProcessingJobDetailResponse:
     """Retrieve full processing job details with attempt history and permission context."""
     job = (
@@ -293,7 +380,13 @@ def get_processing_job_detail(
             detail="Processing job not found.",
         )
 
-    base_response = _to_job_response(job)
+    base_response = _to_job_response(
+        job,
+        current_user_id=current_user_id,
+        can_manage=can_manage,
+        can_upload=can_upload,
+        can_retry_perm=can_retry_perm,
+    )
 
     uploader_name = None
     is_owner = False
@@ -302,7 +395,14 @@ def get_processing_job_detail(
         if job.document.created_by:
             uploader_name = f"{job.document.created_by.first_name} {job.document.created_by.last_name or ''}".strip()
 
-    can_retry = (job.status == ProcessingJobStatus.FAILED.value) and (can_manage or (can_upload and is_owner))
+    can_execute = (job.status in (ProcessingJobStatus.PENDING.value, ProcessingJobStatus.RETRY.value)) and (
+        can_manage or (can_upload and is_owner)
+    )
+    can_retry = (
+        job.status == ProcessingJobStatus.FAILED.value
+        and job.retry_count < 5
+        and can_retry_perm
+    )
 
     return ProcessingJobDetailResponse(
         id=base_response.id,
@@ -324,6 +424,7 @@ def get_processing_job_detail(
         attempt_history=list(job.attempt_history or []),
         uploader_name=uploader_name,
         is_owner=is_owner,
+        can_execute=can_execute,
         can_retry=can_retry,
         started_at=base_response.started_at,
         completed_at=base_response.completed_at,
@@ -338,10 +439,12 @@ def retry_processing_job(
     organization_id: uuid.UUID,
     job_id: uuid.UUID,
     current_user_id: uuid.UUID,
-    can_manage: bool = False,
-    can_upload: bool = False,
+    can_retry: bool = False,
 ) -> ProcessingJobResponse:
-    """Safely retry a failed processing job, recording attempt history."""
+    """Safely retry a failed processing job, recording attempt history.
+
+    Restricted strictly to operators holding explicit processing.retry permission.
+    """
     job = (
         db.query(ProcessingJob)
         .filter(ProcessingJob.id == job_id, ProcessingJob.organization_id == organization_id)
@@ -354,20 +457,25 @@ def retry_processing_job(
             detail="Processing job not found.",
         )
 
-    # Ownership and permission check
-    is_owner = bool(job.document and job.document.created_by_user_id == current_user_id)
-    if not can_manage:
-        if not (can_upload and is_owner):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to retry this processing job. Only the document owner or an authorized document manager can retry jobs.",
-            )
+    # Permission check: dedicated processing.retry capability required explicitly
+    if not can_retry:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to retry this processing job. Explicit processing.retry permission required.",
+        )
 
     # Only failed jobs can be retried
     if job.status != ProcessingJobStatus.FAILED.value:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot retry job in '{job.status}' state. Only failed jobs can be retried.",
+        )
+
+    # Bounded retries to prevent unbounded loops
+    if job.retry_count >= 5:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Maximum retry limit reached (5 attempts). Manual intervention required.",
         )
 
     # Document version eligibility check
@@ -401,7 +509,376 @@ def retry_processing_job(
 
     db.commit()
     db.refresh(job)
-    return _to_job_response(job)
+    return _to_job_response(job, current_user_id=current_user_id, can_retry_perm=can_retry)
+
+
+# ---------------------------------------------------------------------------
+# Module 11: Document Processing Engine Execution
+# ---------------------------------------------------------------------------
+
+def execute_processing_pipeline(
+    db: Session,
+    organization_id: uuid.UUID,
+    job_id: uuid.UUID,
+) -> ProcessingJob:
+    """Execute the end-to-end extraction, normalization, and chunking pipeline for a processing job."""
+    job = (
+        db.query(ProcessingJob)
+        .filter(ProcessingJob.id == job_id, ProcessingJob.organization_id == organization_id)
+        .with_for_update()
+        .first()
+    )
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Processing job not found.",
+        )
+
+    # Concurrency guard: reject duplicate execution if job is already in progress
+    if job.status in (
+        ProcessingJobStatus.PROCESSING.value,
+        ProcessingJobStatus.OCR.value,
+        ProcessingJobStatus.CHUNKING.value,
+        ProcessingJobStatus.EMBEDDING.value,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Processing job is currently running.",
+        )
+
+    doc = job.document
+    ver = job.version
+    if not doc or not ver:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Associated document or version not found.",
+        )
+
+    # Verification: must be approved or published to enter processing
+    if ver.approval_status not in (ReviewStatus.APPROVED.value, ReviewStatus.PUBLISHED.value):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot process document version with status '{ver.approval_status}'. Must be approved.",
+        )
+
+    start_time = datetime.now(timezone.utc)
+    # 1. Transition to running extraction
+    job.status = ProcessingJobStatus.PROCESSING.value
+    job.current_stage = ProcessingStage.EXTRACT.value
+    job.started_at = start_time
+    job.updated_at = start_time
+    job.error_code = None
+    job.error_message = None
+    db.commit()
+
+    try:
+        # Retrieve file content from storage abstraction
+        storage = get_storage_backend()
+        try:
+            content = storage.retrieve(ver.file_location)
+        except Exception as store_err:
+            raise StorageError(f"Failed to retrieve file from storage: {store_err}") from store_err
+
+        # Check if OCR status should be surfaced
+        is_image = ver.file_type in ("png", "jpg", "jpeg", "image") or ver.mime_type.startswith("image/")
+        if is_image:
+            job.status = ProcessingJobStatus.OCR.value
+            job.updated_at = datetime.now(timezone.utc)
+            db.commit()
+
+        # Extract content using specialized extractor
+        extractor = ExtractorFactory.get_extractor(
+            filename=ver.file_name,
+            file_type=ver.file_type,
+            mime_type=ver.mime_type,
+        )
+        extraction_result = extractor.extract(content, filename=ver.file_name)
+
+        # 2. Transition to chunking stage
+        job.status = ProcessingJobStatus.CHUNKING.value
+        job.current_stage = ProcessingStage.CHUNK.value
+        job.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+        # 3. Clean and chunk deterministically
+        chunker = StructureAwareChunker()
+        chunks_data = chunker.chunk(extraction_result)
+        if not chunks_data:
+            raise EmptyDocumentError(f"Document '{ver.file_name}' produced zero chunks after processing.")
+
+        # 4. Atomic chunk persistence (wipe existing chunks for this version then bulk insert)
+        db.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_version_id == ver.id)
+        )
+
+        metadata_snapshot = {
+            "document_id": str(doc.id),
+            "document_name": doc.name,
+            "document_version_id": str(ver.id),
+            "version_number": ver.version_number,
+            "file_name": ver.file_name,
+            "file_type": ver.file_type,
+            "mime_type": ver.mime_type,
+            "collection_id": str(doc.collection_id) if doc.collection_id else None,
+            "created_at": ver.created_at.isoformat() if ver.created_at else start_time.isoformat(),
+            "total_chunks": len(chunks_data),
+            "extraction_metadata": extraction_result.metadata,
+        }
+
+        for chunk_item in chunks_data:
+            chunk_orm = DocumentChunk(
+                id=uuid.uuid4(),
+                organization_id=organization_id,
+                document_id=doc.id,
+                document_version_id=ver.id,
+                collection_id=doc.collection_id,
+                chunk_index=chunk_item.chunk_index,
+                content=chunk_item.content,
+                char_count=chunk_item.char_count,
+                token_count=chunk_item.token_count,
+                provenance=chunk_item.provenance,
+                metadata_snapshot=metadata_snapshot,
+                checksum=chunk_item.checksum,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(chunk_orm)
+
+        db.commit()
+
+        # 5. Transition to embedding stage (Module 12: Embedding Layer)
+        job.status = ProcessingJobStatus.EMBEDDING.value
+        job.current_stage = ProcessingStage.EMBED.value
+        job.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+        # Generate and persist dense semantic vectors for all chunks
+        embedding_service = EmbeddingService()
+        embedding_service.generate_chunk_embeddings(
+            db=db,
+            organization_id=organization_id,
+            document_version_id=ver.id,
+        )
+
+        # 6. Transition to indexing stage (Module 13: Vector Store and Indexing)
+        job.status = ProcessingJobStatus.PROCESSING.value
+        job.current_stage = ProcessingStage.INDEX.value
+        job.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+        vector_index_service = VectorIndexService()
+        vector_index_service.index_version(
+            db=db,
+            organization_id=organization_id,
+            document_version_id=ver.id,
+        )
+
+        # 7. Complete processing pipeline and mark knowledge ready
+        completed_now = datetime.now(timezone.utc)
+        job.status = ProcessingJobStatus.COMPLETED.value
+        job.current_stage = ProcessingStage.READY.value
+        job.completed_at = completed_now
+        job.updated_at = completed_now
+        job.error_code = None
+        job.error_message = None
+
+        # 8. Governance activation: promote active knowledge version only if document is published
+        doc_locked = (
+            db.query(Document)
+            .filter(Document.id == doc.id, Document.organization_id == organization_id)
+            .with_for_update()
+            .first()
+        )
+        if doc_locked and doc_locked.approval_status == ReviewStatus.PUBLISHED.value and ver.approval_status in (
+            ReviewStatus.APPROVED.value,
+            ReviewStatus.PUBLISHED.value,
+            ReviewStatus.INDEXED.value,
+        ):
+            doc_locked.active_knowledge_version_id = ver.id
+            doc_locked.updated_at = completed_now
+
+        db.commit()
+        db.refresh(job)
+        return job
+
+    except Exception as exc:
+        db.rollback()
+
+        # Map error to structured classification
+        error_code = "ERR_PROCESSING_FAILED"
+        if isinstance(exc, UnsupportedFileTypeError):
+            error_code = "ERR_UNSUPPORTED_FILE_TYPE"
+        elif isinstance(exc, CorruptedFileError):
+            error_code = "ERR_CORRUPTED_FILE"
+        elif isinstance(exc, PasswordProtectedFileError):
+            error_code = "ERR_PASSWORD_PROTECTED"
+        elif isinstance(exc, EmptyDocumentError):
+            error_code = "ERR_EMPTY_DOCUMENT"
+        elif isinstance(exc, OcrUnavailableError):
+            error_code = "ERR_OCR_UNAVAILABLE"
+        elif isinstance(exc, OcrExecutionError):
+            error_code = "ERR_OCR_EXECUTION_FAILED"
+        elif isinstance(exc, StorageError):
+            error_code = "ERR_STORAGE_READ_FAILED"
+        elif isinstance(exc, EmbeddingError):
+            error_code = "ERR_EMBEDDING_FAILED"
+        elif isinstance(exc, VectorStoreError):
+            error_code = "ERR_INDEXING_FAILED"
+
+        sanitized_msg = _sanitize_error_message(str(exc), error_code)
+        fail_now = datetime.now(timezone.utc)
+
+        job = (
+            db.query(ProcessingJob)
+            .filter(ProcessingJob.id == job_id, ProcessingJob.organization_id == organization_id)
+            .first()
+        )
+        if job:
+            job.status = ProcessingJobStatus.FAILED.value
+            job.error_code = error_code
+            job.error_message = sanitized_msg
+            job.updated_at = fail_now
+
+            # Record attempt history
+            history_entry = {
+                "attempt": job.retry_count + 1,
+                "failed_at": fail_now.isoformat(),
+                "stage": job.current_stage,
+                "error_code": error_code,
+                "error_message": sanitized_msg,
+            }
+            updated_history = list(job.attempt_history or [])
+            updated_history.append(history_entry)
+            job.attempt_history = updated_history
+
+            db.commit()
+            db.refresh(job)
+            logger.error(
+                "Processing job %s failed at stage '%s' with code '%s': %s",
+                job.id,
+                job.current_stage,
+                error_code,
+                sanitized_msg,
+            )
+            return job
+        raise exc
+
+
+def list_version_chunks(
+    db: Session,
+    organization_id: uuid.UUID,
+    document_id: uuid.UUID,
+    version_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
+    can_view: bool = True,
+    can_manage: bool = False,
+    can_upload: bool = False,
+    limit: int = 100,
+    offset: int = 0,
+) -> DocumentChunkListResponse:
+    """List all deterministic chunks generated for an approved document version."""
+    doc = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.organization_id == organization_id)
+        .first()
+    )
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
+    # Authorization enforcement: restricted to operators with processing.view or processing.manage
+    if not (can_view or can_manage):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view chunks for this document.",
+        )
+
+    ver = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.id == version_id, DocumentVersion.document_id == document_id)
+        .first()
+    )
+    if not ver:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document version not found.",
+        )
+
+    total = (
+        db.query(func.count(DocumentChunk.id))
+        .filter(
+            DocumentChunk.organization_id == organization_id,
+            DocumentChunk.document_version_id == version_id,
+        )
+        .scalar()
+        or 0
+    )
+
+    chunks = (
+        db.query(DocumentChunk)
+        .filter(
+            DocumentChunk.organization_id == organization_id,
+            DocumentChunk.document_version_id == version_id,
+        )
+        .order_by(DocumentChunk.chunk_index.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    chunk_responses = []
+    for c in chunks:
+        resp = DocumentChunkResponse.model_validate(c)
+        # Protect internal raw text content from HTTP exfiltration
+        resp.content = ""
+        chunk_responses.append(resp)
+
+    return DocumentChunkListResponse(
+        chunks=chunk_responses,
+        total=total,
+        document_id=document_id,
+        version_id=version_id,
+        version_number=ver.version_number,
+        generated_at=datetime.now(timezone.utc),
+    )
+
+
+def list_job_chunks(
+    db: Session,
+    organization_id: uuid.UUID,
+    job_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
+    can_view: bool = True,
+    can_manage: bool = False,
+    can_upload: bool = False,
+    limit: int = 100,
+    offset: int = 0,
+) -> DocumentChunkListResponse:
+    """List all chunks associated with a specific processing job."""
+    job = (
+        db.query(ProcessingJob)
+        .filter(ProcessingJob.id == job_id, ProcessingJob.organization_id == organization_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Processing job not found.",
+        )
+
+    return list_version_chunks(
+        db=db,
+        organization_id=organization_id,
+        document_id=job.document_id,
+        version_id=job.document_version_id,
+        current_user_id=current_user_id,
+        can_view=can_view,
+        can_manage=can_manage,
+        can_upload=can_upload,
+        limit=limit,
+        offset=offset,
+    )
 
 
 def fail_job_for_test(

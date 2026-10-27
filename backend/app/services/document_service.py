@@ -18,7 +18,7 @@ from typing import Sequence
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
@@ -27,6 +27,7 @@ from app.core.storage import (
     StorageNotFoundError,
     get_storage_backend,
 )
+from app.services.vector_store import VectorIndexService
 from app.models.collection import Collection
 from app.models.document import Document, DocumentStatus, DocumentVersion
 from app.schemas.document import (
@@ -192,6 +193,13 @@ def _to_document_response(doc: Document) -> DocumentResponse:
     if doc.current_version is not None:
         version_resp = _to_version_response(doc.current_version, is_current=True)
 
+    pub_version_resp: DocumentVersionResponse | None = None
+    if getattr(doc, "published_version", None) is not None:
+        pub_version_resp = _to_version_response(doc.published_version, is_current=False)
+
+    act_version_resp: DocumentVersionResponse | None = None
+    if getattr(doc, "active_knowledge_version", None) is not None:
+        act_version_resp = _to_version_response(doc.active_knowledge_version, is_current=False)
 
     return DocumentResponse(
         id=doc.id,
@@ -213,10 +221,14 @@ def _to_document_response(doc: Document) -> DocumentResponse:
         approval_status=getattr(doc, "approval_status", "draft") or "draft",
         current_version_id=doc.current_version_id,
         current_version_number=doc.current_version_number,
+        published_version_id=getattr(doc, "published_version_id", None),
+        active_knowledge_version_id=getattr(doc, "active_knowledge_version_id", None),
         created_at=doc.created_at,
         updated_at=doc.updated_at,
         expiry=doc.expiry,
         current_version=version_resp,
+        published_version=pub_version_resp,
+        active_knowledge_version=act_version_resp,
     )
 
 
@@ -232,6 +244,8 @@ def list_documents(
     search: str | None = None,
     skip: int = 0,
     limit: int = 100,
+    only_published: bool = True,
+    uploader_id: uuid.UUID | None = None,
 ) -> DocumentListResponse:
     """List documents belonging to the specified organization."""
     query = (
@@ -239,10 +253,24 @@ def list_documents(
         .where(Document.organization_id == organization_id)
         .options(
             joinedload(Document.current_version).joinedload(DocumentVersion.uploader),
+            joinedload(Document.published_version).joinedload(DocumentVersion.uploader),
+            joinedload(Document.active_knowledge_version).joinedload(DocumentVersion.uploader),
             joinedload(Document.collection),
             joinedload(Document.created_by),
         )
     )
+
+    if only_published:
+        query = query.where(
+            or_(
+                Document.approval_status == "published",
+                Document.published_version_id.isnot(None),
+                Document.active_knowledge_version_id.isnot(None),
+            )
+        )
+
+    if uploader_id is not None:
+        query = query.where(Document.created_by_user_id == uploader_id)
 
     if collection_id is not None:
         query = query.where(Document.collection_id == collection_id)
@@ -261,6 +289,16 @@ def list_documents(
         query = query.where(Document.name.ilike(term))
 
     count_query = select(func.count(Document.id)).where(Document.organization_id == organization_id)
+    if only_published:
+        count_query = count_query.where(
+            or_(
+                Document.approval_status == "published",
+                Document.published_version_id.isnot(None),
+                Document.active_knowledge_version_id.isnot(None),
+            )
+        )
+    if uploader_id is not None:
+        count_query = count_query.where(Document.created_by_user_id == uploader_id)
     if collection_id is not None:
         count_query = count_query.where(Document.collection_id == collection_id)
     if status_filter:
@@ -292,6 +330,8 @@ def get_document(
         db.query(Document)
         .options(
             joinedload(Document.current_version).joinedload(DocumentVersion.uploader),
+            joinedload(Document.published_version).joinedload(DocumentVersion.uploader),
+            joinedload(Document.active_knowledge_version).joinedload(DocumentVersion.uploader),
             joinedload(Document.collection),
             joinedload(Document.created_by),
         )
@@ -447,6 +487,12 @@ def update_document_metadata(
             detail="Cannot update metadata of an archived document.",
         )
 
+    if doc.approval_status in ("submitted", "under_review"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot update metadata while document is in an active review cycle (status: {doc.approval_status}). Wait for review completion or reject/withdraw first.",
+        )
+
     if update_data.collection_id is not None:
         target_col = (
             db.query(Collection)
@@ -515,6 +561,12 @@ def replace_document_content(
             detail="Cannot replace content of an archived document.",
         )
 
+    if doc.approval_status in ("submitted", "under_review"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot replace content while document is in an active review cycle (status: {doc.approval_status}). Wait for review completion or reject/withdraw first.",
+        )
+
     safe_name, file_type, mime_type = validate_file(
         content=file_content,
         original_filename=original_filename,
@@ -567,9 +619,23 @@ def replace_document_content(
         db.add(new_version)
         db.flush()
 
+        old_current_version_id = doc.current_version_id
+        old_approval_status = doc.approval_status
+
         doc.current_version_id = new_version_id
         doc.current_version_number = new_version_num
+
+        # Version safety:
+        # If the document was published, preserve published_version_id and active_knowledge_version_id
+        # so active knowledge stays online!
+        if old_approval_status == "published":
+            if getattr(doc, "published_version_id", None) is None:
+                doc.published_version_id = old_current_version_id
+            if getattr(doc, "active_knowledge_version_id", None) is None:
+                doc.active_knowledge_version_id = old_current_version_id
+        # The new current version is a draft replacement awaiting review and approval
         doc.approval_status = "draft"
+
         doc.file_type = file_type
         doc.updated_at = func.now()
 
@@ -634,9 +700,14 @@ def delete_document(
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
 ) -> bool:
-    """Delete a document and clean up its associated version files from storage.
+    """Delete a document and clean up its associated version files from storage and vector index.
     
-    Database deletion happens first. Storage files are deleted afterwards.
+    Failure-safe deletion order:
+    1. Purge vector index first. If vector deletion fails, abort without deleting
+       the database record so that deletion can be retried and no orphaned searchable
+       vectors remain.
+    2. Delete database rows within transaction.
+    3. Clean up physical storage files afterwards.
     """
     doc = get_document(db, organization_id, document_id)
 
@@ -645,6 +716,20 @@ def delete_document(
         v.file_location for v in doc.versions if v.file_location
     ]
 
+    # 1. Clean up vector index FIRST (Module 13: Vector Store)
+    try:
+        VectorIndexService().delete_document_index(
+            organization_id=organization_id,
+            document_id=document_id,
+        )
+    except Exception as vec_err:
+        logger.error("Failed to delete vector index for document %s: %s", document_id, vec_err)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete document vector index. Deletion aborted to prevent orphaned searchable vectors.",
+        ) from vec_err
+
+    # 2. Delete database records
     try:
         db.delete(doc)
         db.commit()
@@ -656,7 +741,7 @@ def delete_document(
             detail="Failed to delete document from database.",
         ) from e
 
-    # Clean up physical storage files
+    # 3. Clean up physical storage files
     storage = get_storage_backend()
     for key in storage_keys:
         try:
@@ -671,19 +756,40 @@ def get_document_content(
     db: Session,
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
+    allow_draft_fallback: bool = False,
 ) -> tuple[bytes, str, str]:
-    """Retrieve document content bytes, MIME type, and original filename."""
+    """Retrieve document content bytes, MIME type, and original filename.
+
+    If allow_draft_fallback is False (default for ordinary users), strictly serves
+    the active knowledge version or published version.
+    Draft, submitted, rejected, and revision-requested content is never returned.
+
+    If allow_draft_fallback is True (for authorized uploaders, reviewers, or managers),
+    falls back to current_version when no published version exists.
+    """
     doc = get_document(db, organization_id, document_id)
 
-    if not doc.current_version:
+    if allow_draft_fallback:
+        target_version = (
+            getattr(doc, "active_knowledge_version", None)
+            or doc.published_version
+            or doc.current_version
+        )
+    else:
+        target_version = (
+            getattr(doc, "active_knowledge_version", None)
+            or doc.published_version
+        )
+
+    if not target_version:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document content version not found.",
+            detail="Document content version not found or not published.",
         )
 
     storage = get_storage_backend()
     try:
-        content = storage.retrieve(doc.current_version.file_location)
+        content = storage.retrieve(target_version.file_location)
     except StorageNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -696,7 +802,75 @@ def get_document_content(
             detail="Failed to retrieve document file from storage.",
         ) from e
 
-    return content, doc.current_version.mime_type, doc.current_version.file_name
+    return content, target_version.mime_type, target_version.file_name
+
+
+def activate_document_knowledge_version(
+    db: Session,
+    organization_id: uuid.UUID,
+    document_id: uuid.UUID,
+    version_id: uuid.UUID,
+) -> DocumentResponse:
+    """Activate a specific approved/published document version as the active knowledge version.
+
+    This establishes the strict boundary where future indexing/embedding success
+    promotes a published version into active organizational knowledge retrieval,
+    without premature activation during governance approval or intermediate chunking.
+
+    Enforces strict multi-tenancy and status validation:
+    - Target version must strictly belong to the specified document in the specified organization.
+    - Document must be active and in published governance status (approval_status == 'published').
+    - Target version must be in an approved governance state ('approved', 'published', or 'indexed').
+    """
+    doc = (
+        db.query(Document)
+        .filter(
+            Document.id == document_id,
+            Document.organization_id == organization_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
+    ver = (
+        db.query(DocumentVersion)
+        .join(Document, DocumentVersion.document_id == Document.id)
+        .filter(
+            DocumentVersion.id == version_id,
+            DocumentVersion.document_id == document_id,
+            Document.organization_id == organization_id,
+        )
+        .first()
+    )
+    if not ver:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target document version not found for this document.",
+        )
+
+    if doc.approval_status != "published" or doc.status == DocumentStatus.ARCHIVED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot activate knowledge version: document must be active and in published governance status.",
+        )
+
+    if ver.approval_status not in ("approved", "published", "indexed"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot activate knowledge version: target version must be in approved or published status.",
+        )
+
+    doc.active_knowledge_version_id = version_id
+    doc.updated_at = func.now()
+    db.commit()
+
+    refreshed = get_document(db, organization_id, document_id)
+    return _to_document_response(refreshed)
 
 
 def list_document_versions(
@@ -705,26 +879,31 @@ def list_document_versions(
     document_id: uuid.UUID,
     skip: int = 0,
     limit: int = 100,
+    only_published: bool = False,
 ) -> DocumentVersionListResponse:
-    """List all versions of a document, ordered descending by version_number.
-    
+    """List versions of a document, ordered descending by version_number.
+
     Verifies organization tenancy and marks the current version.
+    If only_published is True, filters to approved/published/indexed versions.
     """
     doc = get_document(db, organization_id, document_id)
 
     count_query = select(func.count(DocumentVersion.id)).where(
         DocumentVersion.document_id == document_id
     )
+    if only_published:
+        count_query = count_query.where(DocumentVersion.approval_status.in_(["approved", "published", "indexed"]))
     total = db.scalar(count_query) or 0
 
     query = (
         select(DocumentVersion)
         .where(DocumentVersion.document_id == document_id)
         .options(joinedload(DocumentVersion.uploader))
-        .order_by(DocumentVersion.version_number.desc())
-        .offset(skip)
-        .limit(limit)
     )
+    if only_published:
+        query = query.where(DocumentVersion.approval_status.in_(["approved", "published", "indexed"]))
+
+    query = query.order_by(DocumentVersion.version_number.desc()).offset(skip).limit(limit)
     versions = db.scalars(query).all()
 
     return DocumentVersionListResponse(
@@ -742,11 +921,13 @@ def get_document_version(
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
     version_id: uuid.UUID,
+    only_published: bool = False,
 ) -> DocumentVersionResponse:
     """Retrieve metadata for a specific document version.
-    
+
     Validates that the document belongs to the organization and that the version
     belongs strictly to the specified document.
+    If only_published is True, rejects unapproved versions with 404 Not Found.
     """
     doc = get_document(db, organization_id, document_id)
 
@@ -765,6 +946,12 @@ def get_document_version(
             detail="Document version not found.",
         )
 
+    if only_published and version.approval_status not in ("approved", "published", "indexed"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document version not found.",
+        )
+
     return _to_version_response(version, is_current=(version.id == doc.current_version_id))
 
 
@@ -773,11 +960,13 @@ def get_document_version_content(
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
     version_id: uuid.UUID,
+    allow_unapproved: bool = False,
 ) -> tuple[bytes, str, str]:
     """Retrieve file content bytes, MIME type, and original file name for a specific version.
-    
+
     Guarantees that the historical binary content is returned without mutating or
     substituting the current version.
+    If allow_unapproved is False, strictly rejects unapproved versions with 404 Not Found.
     """
     # Verify document belongs to tenant
     get_document(db, organization_id, document_id)
@@ -794,6 +983,12 @@ def get_document_version_content(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Document version not found.",
+        )
+
+    if not allow_unapproved and version.approval_status not in ("approved", "published", "indexed"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Version file content not found or not published.",
         )
 
     storage = get_storage_backend()

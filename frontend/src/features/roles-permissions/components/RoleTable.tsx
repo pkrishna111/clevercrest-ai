@@ -69,7 +69,7 @@ export function RoleTable({
               />
             </td>
             <td data-label="Permissions">
-              {permissionCounts[role.id] ?? 0}
+              {role.permission_count ?? permissionCounts[role.id] ?? (role.permissions?.length ?? 0)}
             </td>
             <td className="roles-permissions-cell-action" data-label="Actions">
               <button

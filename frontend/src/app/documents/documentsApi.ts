@@ -368,7 +368,9 @@ export function mapApiDocumentToListEntry(doc: ApiDocument): DocumentListEntry {
       name: doc.name,
       fileType: doc.file_type.toUpperCase(),
       version: `Version ${doc.current_version_number}`,
-      status: doc.status as KnowledgeDocumentStatus,
+      status: (doc.status === 'archived'
+        ? 'archived'
+        : doc.approval_status || doc.status) as KnowledgeDocumentStatus,
       uploaderName: doc.created_by_name || 'Organization',
       updatedAt: doc.updated_at,
     },
@@ -392,6 +394,44 @@ export async function getDocuments(
     }
 
     const response = await fetch(`${apiBaseUrl}/organizations/${orgId}/documents`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+
+    if (response.ok) {
+      const data = (await response.json()) as { documents: ApiDocument[]; total: number }
+      const listEntries = data.documents.map(mapApiDocumentToListEntry)
+      return {
+        kind: 'success',
+        documents: listEntries,
+        rawDocuments: data.documents,
+      }
+    }
+
+    if (response.status === 401) return { kind: 'unauthenticated' }
+    if (response.status === 403) {
+      return { kind: 'forbidden', status: 403, message: await readErrorMessage(response) }
+    }
+    return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+/**
+ * Fetch the current user's submitted documents across all lifecycles.
+ */
+export async function getMySubmissions(
+  preferredOrgId?: string,
+): Promise<GetDocumentsResult> {
+  try {
+    const orgId = await resolveTenantId(preferredOrgId)
+    if (!orgId) {
+      return { kind: 'error', status: 404, message: 'No organization found.' }
+    }
+
+    const response = await fetch(`${apiBaseUrl}/organizations/${orgId}/documents/submissions/mine`, {
       method: 'GET',
       credentials: 'include',
       headers: { Accept: 'application/json' },

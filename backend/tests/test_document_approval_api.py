@@ -299,12 +299,12 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
         )
         self.assertEqual(appr_res.status_code, 200)
         data = appr_res.json()
-        self.assertEqual(data["status"], "approved")
+        self.assertEqual(data["status"], "published")
         self.assertEqual(data["decision"], "approve")
 
-        # Document and version reflect approved status
+        # Document and version reflect published status
         doc_res = self.client.get(f"/organizations/{self.organization.id}/documents/{doc_id}").json()
-        self.assertEqual(doc_res["approval_status"], "approved")
+        self.assertEqual(doc_res["approval_status"], "published")
 
         # Retrieval eligibility check
         db = TestSessionLocal()
@@ -399,7 +399,7 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
             json={"action": "approve", "comment": "AES-256 additions verified."},
         )
         self.assertEqual(appr.status_code, 200)
-        self.assertEqual(appr.json()["status"], "approved")
+        self.assertEqual(appr.json()["status"], "published")
 
     def test_publish_approved_version(self) -> None:
         """Verify publishing an approved version, and rejection when publishing unapproved versions."""
@@ -479,9 +479,9 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
             json={"action": "approve", "comment": "v1 approved"},
         )
 
-        # Verify v1 is approved
+        # Verify v1 is published
         v_res = self.client.get(f"/organizations/{self.organization.id}/documents/{doc_id}/versions").json()
-        self.assertEqual(v_res["versions"][0]["approval_status"], "approved")
+        self.assertEqual(v_res["versions"][0]["approval_status"], "published")
 
         # Submitter uploads Version 2 (replace file)
         self._set_current_user(self.owner_user)
@@ -497,12 +497,12 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
         self.assertEqual(doc_after_rep["approval_status"], "draft")
         self.assertEqual(doc_after_rep["current_version"]["approval_status"], "draft")
 
-        # Version 1 in historical record REMAINS approved
+        # Version 1 in historical record REMAINS published
         v_list = self.client.get(f"/organizations/{self.organization.id}/documents/{doc_id}/versions").json()
         self.assertEqual(v_list["versions"][0]["version_number"], 2)
         self.assertEqual(v_list["versions"][0]["approval_status"], "draft")
         self.assertEqual(v_list["versions"][1]["version_number"], 1)
-        self.assertEqual(v_list["versions"][1]["approval_status"], "approved")
+        self.assertEqual(v_list["versions"][1]["approval_status"], "published")
 
         # Retrieval check: Version 2 is NOT eligible; Version 1 is eligible
         db = TestSessionLocal()
@@ -586,7 +586,7 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
             json={"action": "approve", "comment": "Audited and approved by custom reviewer role"},
         )
         self.assertEqual(appr_rev.status_code, 200)
-        self.assertEqual(appr_rev.json()["status"], "approved")
+        self.assertEqual(appr_rev.json()["status"], "published")
 
         # But Custom Reviewer cannot publish because they lack documents.manage
         pub_rev = self.client.post(f"/organizations/{self.organization.id}/documents/{doc_id}/publish")
@@ -812,8 +812,27 @@ class DocumentApprovalApiTests(OrganizationApiTestCase):
             json={"comment": "Please inspect content"},
         )
 
-        # Reviewer downloads submitted version
+        # 1. Reviewer without documents.download can preview inline (200 OK)
         self._set_current_user(reviewer_user)
+        preview_res = self.client.get(
+            f"/organizations/{self.organization.id}/documents/{doc_id}/versions/{v1_id}/content"
+        )
+        self.assertEqual(preview_res.status_code, 200)
+        self.assertEqual(preview_res.content, VALID_PDF_BYTES)
+        self.assertIn("inline", preview_res.headers.get("Content-Disposition", ""))
+
+        # 2. Reviewer without documents.download CANNOT download binary (403 Forbidden)
+        dl_denied = self.client.get(
+            f"/organizations/{self.organization.id}/documents/{doc_id}/versions/{v1_id}/content?download=true"
+        )
+        self.assertEqual(dl_denied.status_code, 403)
+        self.assertIn("permission to download", dl_denied.json()["detail"].lower())
+
+        # 3. Once granted documents.download, reviewer can download submitted version binary
+        perm_dl = self.db.scalar(select(Permission).where(Permission.name == "documents.download"))
+        self.db.add(RolePermission(role_id=role_reviewer.id, permission_id=perm_dl.id))
+        self.db.commit()
+
         content_res = self.client.get(
             f"/organizations/{self.organization.id}/documents/{doc_id}/versions/{v1_id}/content?download=true"
         )

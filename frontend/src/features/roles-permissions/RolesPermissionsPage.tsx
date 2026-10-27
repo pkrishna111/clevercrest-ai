@@ -281,12 +281,22 @@ export function RolesPermissionsPage() {
   const permissionCounts = useMemo<Record<string, number>>(() => {
     const counts: Record<string, number> = {}
 
+    if (data?.roles) {
+      for (const r of data.roles) {
+        if (typeof r.permission_count === 'number') {
+          counts[r.id] = r.permission_count
+        } else if (r.permissions) {
+          counts[r.id] = r.permissions.length
+        }
+      }
+    }
+
     if (selectedRole) {
       counts[selectedRole.id] = selectedRole.permissions.length
     }
 
     return counts
-  }, [selectedRole])
+  }, [data, selectedRole])
 
   const summary = useMemo(() => {
     if (!data) return ''

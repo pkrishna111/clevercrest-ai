@@ -162,6 +162,8 @@ def list_roles(
                 is_system=role.is_system,
                 created_at=role.created_at,
                 updated_at=role.updated_at,
+                permission_count=len(role.permissions),
+                permissions=[_to_permission_response(p) for p in role.permissions],
             )
             for role in roles
         ]

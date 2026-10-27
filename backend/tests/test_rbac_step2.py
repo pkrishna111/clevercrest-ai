@@ -63,12 +63,16 @@ EXPECTED_PERMISSIONS = sorted([
     "documents.view",
     "documents.manage",
     "documents.upload",
+    "documents.download",
     "documents.delete",
     "documents.review",
     "documents.approve",
     "documents.reject",
     "collections.view",
     "collections.manage",
+    "processing.view",
+    "processing.manage",
+    "processing.retry",
     "audit_logs.view",
     "settings.view",
     "settings.manage",
@@ -199,7 +203,7 @@ class RbacStep2Tests(unittest.TestCase):
             )
 
     def test_expected_17_permissions_exist(self) -> None:
-        self.assertEqual(len(EXPECTED_PERMISSIONS), 20)
+        self.assertEqual(len(EXPECTED_PERMISSIONS), 24)
 
     def test_permission_names_are_globally_unique(self) -> None:
         self.assertEqual(len(set(EXPECTED_PERMISSIONS)), len(EXPECTED_PERMISSIONS))

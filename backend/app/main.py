@@ -5,13 +5,18 @@ from sqlalchemy import text
 from app.api.middleware import AuthRateLimitMiddleware, CsrfProtectionMiddleware
 from app.api.routes.auth import router as auth_router
 from app.api.routes.approvals import router as approvals_router
+from app.api.routes.chat import router as chat_router
 from app.api.routes.collections import router as collections_router
+from app.api.routes.conversations import router as conversations_router
+from app.api.routes.messages import router as messages_router
 from app.api.routes.departments import router as departments_router
 from app.api.routes.documents import router as documents_router
 from app.api.routes.invitations import router as invitations_router
 from app.api.routes.members import router as members_router
 from app.api.routes.organizations import router as organizations_router
 from app.api.routes.processing_jobs import router as processing_jobs_router
+from app.api.routes.rag import router as rag_router
+from app.api.routes.retrieval import router as retrieval_router
 from app.api.routes.roles import router as roles_router
 from app.core.config import settings
 from app.db.session import engine
@@ -41,9 +46,14 @@ app.include_router(members_router)
 app.include_router(invitations_router)
 app.include_router(departments_router)
 app.include_router(collections_router)
+app.include_router(conversations_router)
+app.include_router(messages_router)
+app.include_router(chat_router)
 app.include_router(documents_router)
 app.include_router(approvals_router)
 app.include_router(processing_jobs_router)
+app.include_router(retrieval_router)
+app.include_router(rag_router)
 
 
 

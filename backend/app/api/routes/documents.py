@@ -43,7 +43,8 @@ from app.schemas.document import (
     DocumentVersionListResponse,
     DocumentVersionResponse,
 )
-from app.services import document_service
+from app.schemas.document_chunk import DocumentChunkListResponse
+from app.services import document_service, processing_service
 
 
 router = APIRouter(
@@ -107,8 +108,12 @@ def list_documents(
 ) -> DocumentListResponse:
     """List documents in the organization.
     
+    Ordinary members see only published documents. Document managers see all.
     Requires documents.view permission.
     """
+    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    only_published = not can_manage
+
     return document_service.list_documents(
         db=db,
         organization_id=current_membership.organization_id,
@@ -117,6 +122,37 @@ def list_documents(
         search=search,
         skip=skip,
         limit=limit,
+        only_published=only_published,
+    )
+
+
+@router.get(
+    "/{organization_id}/documents/submissions/mine",
+    response_model=DocumentListResponse,
+)
+def list_my_submissions(
+    organization_id: UUID,
+    collection_id: UUID | None = Query(None, description="Filter by collection ID"),
+    status: str | None = Query(None, description="Filter by status"),
+    search: str | None = Query(None, description="Filter by document name"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
+    current_membership: OrganizationMembership = Depends(
+        require_any_permission("documents.upload", "documents.manage", "documents.view")
+    ),
+    db: Session = Depends(get_db),
+) -> DocumentListResponse:
+    """List submissions created by the current user within this organization."""
+    return document_service.list_documents(
+        db=db,
+        organization_id=current_membership.organization_id,
+        collection_id=collection_id,
+        status_filter=status,
+        search=search,
+        skip=skip,
+        limit=limit,
+        only_published=False,
+        uploader_id=current_membership.user_id,
     )
 
 
@@ -187,7 +223,8 @@ def get_document(
 ) -> DocumentResponse:
     """Retrieve document metadata.
     
-    Requires documents.view permission.
+    Requires documents.view permission. Non-published documents are only visible
+    to the uploader, reviewers, or document managers.
     """
     doc = document_service.get_document(
         db=db,
@@ -216,6 +253,11 @@ def update_document(
     Document owners (creators) with documents.upload can update their own documents.
     """
     doc = document_service.get_document(db, current_membership.organization_id, document_id)
+    if doc.approval_status in ("submitted", "under_review"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot update metadata while document is in an active review cycle (status: {doc.approval_status}). Wait for review completion or reject/withdraw first.",
+        )
     can_manage = check_user_permission(db, current_membership, "documents.manage")
     if not can_manage:
         if doc.created_by_user_id != current_membership.user_id:
@@ -261,6 +303,11 @@ async def replace_document(
         )
 
     doc = document_service.get_document(db, current_membership.organization_id, document_id)
+    if doc.approval_status in ("submitted", "under_review"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot update metadata while document is in an active review cycle (status: {doc.approval_status}). Wait for review completion or reject/withdraw first.",
+        )
     can_manage = check_user_permission(db, current_membership, "documents.manage")
     if not can_manage:
         if doc.created_by_user_id != current_membership.user_id:
@@ -414,11 +461,46 @@ def get_document_content(
     """Retrieve protected document file content.
     
     Requires documents.view permission and organization scope validation.
+    Downloading document binaries additionally requires documents.download permission.
+    Non-published documents are only accessible to the original uploader, authorized reviewers, or document managers.
     """
+    doc = document_service.get_document(db, current_membership.organization_id, document_id)
+
+    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    can_review = (
+        check_user_permission(db, current_membership, "documents.review")
+        or check_user_permission(db, current_membership, "documents.approve")
+    )
+    is_owner = (
+        doc.created_by_user_id == current_membership.user_id
+        and check_user_permission(db, current_membership, "documents.upload")
+    )
+    has_privileged_access = can_manage or can_review or is_owner
+
+    # If document has never been published, ordinary users cannot retrieve content
+    is_published = (
+        doc.approval_status == "published"
+        or doc.published_version_id is not None
+        or doc.active_knowledge_version_id is not None
+    )
+    if not has_privileged_access and not is_published:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found or content not published.",
+        )
+
+    if download:
+        if not check_user_permission(db, current_membership, "documents.download"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to download document files.",
+            )
+
     content, mime_type, filename = document_service.get_document_content(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
+        allow_draft_fallback=has_privileged_access,
     )
 
     disposition_type = "attachment" if download else "inline"
@@ -447,16 +529,41 @@ def list_document_versions(
     ),
     db: Session = Depends(get_db),
 ) -> DocumentVersionListResponse:
-    """List all historical versions of a document.
+    """List historical versions of a document.
     
-    Requires documents.view permission.
+    Requires documents.view permission. Non-published documents and draft versions
+    are restricted to authorized uploaders, reviewers, or managers.
     """
+    doc = document_service.get_document(db, current_membership.organization_id, document_id)
+    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    can_review = (
+        check_user_permission(db, current_membership, "documents.review")
+        or check_user_permission(db, current_membership, "documents.approve")
+    )
+    is_owner = (
+        doc.created_by_user_id == current_membership.user_id
+        and check_user_permission(db, current_membership, "documents.upload")
+    )
+    has_privileged_access = can_manage or can_review or is_owner
+
+    is_published = (
+        doc.approval_status == "published"
+        or doc.published_version_id is not None
+        or doc.active_knowledge_version_id is not None
+    )
+    if not has_privileged_access and not is_published:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
     return document_service.list_document_versions(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
         skip=skip,
         limit=limit,
+        only_published=not has_privileged_access,
     )
 
 
@@ -477,11 +584,35 @@ def get_document_version(
     
     Requires documents.view permission.
     """
+    doc = document_service.get_document(db, current_membership.organization_id, document_id)
+    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    can_review = (
+        check_user_permission(db, current_membership, "documents.review")
+        or check_user_permission(db, current_membership, "documents.approve")
+    )
+    is_owner = (
+        doc.created_by_user_id == current_membership.user_id
+        and check_user_permission(db, current_membership, "documents.upload")
+    )
+    has_privileged_access = can_manage or can_review or is_owner
+
+    is_published = (
+        doc.approval_status == "published"
+        or doc.published_version_id is not None
+        or doc.active_knowledge_version_id is not None
+    )
+    if not has_privileged_access and not is_published:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found.",
+        )
+
     return document_service.get_document_version(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
         version_id=version_id,
+        only_published=not has_privileged_access,
     )
 
 
@@ -501,13 +632,35 @@ def get_document_version_content(
     """Retrieve protected historical document version file content.
     
     Requires documents.view permission and organization scope validation.
-    Returns the exact binary recorded for this specific version.
+    Downloading document binaries additionally requires documents.download permission.
+    Unapproved versions are accessible only to the uploader, reviewers, or managers.
     """
+    doc = document_service.get_document(db, current_membership.organization_id, document_id)
+
+    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    can_review = (
+        check_user_permission(db, current_membership, "documents.review")
+        or check_user_permission(db, current_membership, "documents.approve")
+    )
+    is_owner = (
+        doc.created_by_user_id == current_membership.user_id
+        and check_user_permission(db, current_membership, "documents.upload")
+    )
+    has_privileged_access = can_manage or can_review or is_owner
+
+    if download:
+        if not check_user_permission(db, current_membership, "documents.download"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to download document files.",
+            )
+
     content, mime_type, filename = document_service.get_document_version_content(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
         version_id=version_id,
+        allow_unapproved=has_privileged_access,
     )
 
     disposition_type = "attachment" if download else "inline"
@@ -568,4 +721,3 @@ def restore_document_version(
         message=f"Document successfully restored to selected version (now Version {doc_response.current_version_number}).",
         document=doc_response,
     )
-

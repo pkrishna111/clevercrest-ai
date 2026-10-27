@@ -42,6 +42,8 @@ export interface RoleSummary {
   name: string
   description: string | null
   is_system: boolean
+  permission_count?: number
+  permissions?: RolePermission[]
   created_at: string
   updated_at: string
 }

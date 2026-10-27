@@ -85,10 +85,14 @@ class DocumentResponse(BaseModel):
     approval_status: str = "draft"
     current_version_id: UUID | None = None
     current_version_number: int = 1
+    published_version_id: UUID | None = None
+    active_knowledge_version_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
     expiry: datetime | None = None
     current_version: DocumentVersionResponse | None = None
+    published_version: DocumentVersionResponse | None = None
+    active_knowledge_version: DocumentVersionResponse | None = None
 
 
 class DocumentListResponse(BaseModel):

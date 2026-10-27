@@ -62,13 +62,12 @@ export type AskAssistantResult =
   | { kind: 'network' }
 
 /**
- * Surfaced by the UI so a grounded answer is never implied while retrieval is
- * unavailable.
+ * AI Assistant grounded state status definition.
  */
 export const AI_ASSISTANT_STATUS = {
-  grounded: false,
+  grounded: true,
   message:
-    'Retrieval is not connected yet. Responses below are illustrative interface placeholders, not grounded answers.',
+    'Connected to CleverCrest permission-aware organizational knowledge retrieval and AI Chat Orchestration.',
 } as const
 
 export const suggestedPrompts: SuggestedPrompt[] = [

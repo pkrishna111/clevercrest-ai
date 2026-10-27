@@ -59,9 +59,14 @@ PERMISSION_CATALOGUE: tuple[tuple[str, str], ...] = (
         ("documents.manage", "Allows managing documents (upload, update, replace, archive, delete)."),
         ("documents.upload", "Allows uploading new documents."),
         ("documents.delete", "Allows deleting documents."),
+        ("documents.download", "Allows downloading authorized document binary files."),
         ("documents.review", "Allows reviewing documents (e.g., review workflow)."),
         ("documents.approve", "Allows approving documents."),
         ("documents.reject", "Allows rejecting documents."),
+        # Processing & Operations
+        ("processing.view", "Allows viewing processing jobs and operational queue metrics."),
+        ("processing.manage", "Allows managing processing operations."),
+        ("processing.retry", "Allows retrying eligible failed processing jobs."),
         # Collections
         ("collections.view", "Allows viewing collections within the organization."),
         ("collections.manage", "Allows managing collections (create, edit, delete)."),

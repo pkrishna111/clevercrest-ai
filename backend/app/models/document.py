@@ -36,7 +36,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.chunk_embedding import ChunkEmbedding
     from app.models.collection import Collection
+    from app.models.document_chunk import DocumentChunk
     from app.models.document_review import DocumentReview
     from app.models.organization import Organization
     from app.models.user import User
@@ -127,6 +129,30 @@ class Document(Base):
         nullable=True,
     )
 
+    published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "document_versions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_documents_published_version_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+
+    active_knowledge_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "document_versions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_documents_active_knowledge_version_id",
+        ),
+        nullable=True,
+        index=True,
+    )
+
     current_version_number: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -181,6 +207,16 @@ class Document(Base):
 
     current_version: Mapped["DocumentVersion | None"] = relationship(
         foreign_keys=[current_version_id],
+        post_update=True,
+    )
+
+    published_version: Mapped["DocumentVersion | None"] = relationship(
+        foreign_keys=[published_version_id],
+        post_update=True,
+    )
+
+    active_knowledge_version: Mapped["DocumentVersion | None"] = relationship(
+        foreign_keys=[active_knowledge_version_id],
         post_update=True,
     )
 
@@ -297,6 +333,20 @@ class DocumentVersion(Base):
         cascade="all, delete-orphan",
         foreign_keys="[DocumentReview.version_id]",
         order_by="DocumentReview.created_at.desc()",
+    )
+
+    chunks: Mapped[list["DocumentChunk"]] = relationship(
+        back_populates="version",
+        cascade="all, delete-orphan",
+        foreign_keys="[DocumentChunk.document_version_id]",
+        order_by="DocumentChunk.chunk_index",
+    )
+
+    embeddings: Mapped[list["ChunkEmbedding"]] = relationship(
+        back_populates="version",
+        cascade="all, delete-orphan",
+        foreign_keys="[ChunkEmbedding.document_version_id]",
+        lazy="selectin",
     )
 
     def __repr__(self) -> str:  # pragma: no cover
