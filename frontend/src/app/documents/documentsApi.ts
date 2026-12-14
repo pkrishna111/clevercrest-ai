@@ -460,6 +460,57 @@ export async function getMySubmissions(
   }
 }
 
+export interface GetDocumentsCountResultSuccess {
+  kind: 'success'
+  total: number
+}
+
+export type GetDocumentsCountResult =
+  | GetDocumentsCountResultSuccess
+  | { kind: 'unauthenticated' }
+  | { kind: 'forbidden'; status: number; message: string }
+  | { kind: 'error'; status: number; message: string }
+  | { kind: 'network' }
+
+/**
+ * Fetch only the total active authorized document count without loading full result pages.
+ */
+export async function getActiveDocumentCount(
+  preferredOrgId?: string,
+): Promise<GetDocumentsCountResult> {
+  try {
+    const orgId = await resolveTenantId(preferredOrgId)
+    if (!orgId) {
+      return { kind: 'error', status: 404, message: 'No organization found.' }
+    }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${orgId}/documents?status=active&active_collections_only=true&limit=1`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      },
+    )
+
+    if (response.ok) {
+      const data = (await response.json()) as { total: number }
+      return {
+        kind: 'success',
+        total: Number(data.total ?? 0),
+      }
+    }
+
+    if (response.status === 401) return { kind: 'unauthenticated' }
+    if (response.status === 403) {
+      return { kind: 'forbidden', status: 403, message: await readErrorMessage(response) }
+    }
+    return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
 /**
  * Retrieve document metadata for a single document.
  */

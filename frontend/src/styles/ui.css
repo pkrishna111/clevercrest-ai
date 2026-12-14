@@ -1,11 +1,11 @@
 .status-chip{display:inline-flex;align-items:center;padding:.125rem .5rem;border-radius:999px;font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.02em;line-height:1.4;border:1px solid transparent;white-space:nowrap}
-.status-chip-approved,.status-chip-published{color:var(--color-success);background:color-mix(in srgb,var(--color-success) 14%,transparent);border-color:color-mix(in srgb,var(--color-success) 30%,transparent)}
-.status-chip-processing,.status-chip-under_review{color:var(--color-sage);background:color-mix(in srgb,var(--color-sage) 14%,transparent);border-color:color-mix(in srgb,var(--color-sage) 30%,transparent)}
-.status-chip-pending,.status-chip-submitted{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 14%,transparent);border-color:color-mix(in srgb,var(--color-clay) 30%,transparent)}
+.status-chip-approved,.status-chip-published,.status-chip-completed,.status-chip-indexed,.status-chip-active{color:var(--color-success);background:color-mix(in srgb,var(--color-success) 14%,transparent);border-color:color-mix(in srgb,var(--color-success) 30%,transparent)}
+.status-chip-processing,.status-chip-under_review,.status-chip-ocr,.status-chip-chunking,.status-chip-embedding{color:var(--color-sage);background:color-mix(in srgb,var(--color-sage) 14%,transparent);border-color:color-mix(in srgb,var(--color-sage) 30%,transparent)}
+.status-chip-pending,.status-chip-submitted,.status-chip-retry{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 14%,transparent);border-color:color-mix(in srgb,var(--color-clay) 30%,transparent)}
 .status-chip-revision_requested{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 18%,transparent);border-color:color-mix(in srgb,var(--color-clay) 36%,transparent)}
-.status-chip-rejected,.status-chip-failed{color:var(--color-critical);background:color-mix(in srgb,var(--color-critical) 14%,transparent);border-color:color-mix(in srgb,var(--color-critical) 30%,transparent)}
+.status-chip-rejected,.status-chip-failed,.status-chip-suspended{color:var(--color-critical);background:color-mix(in srgb,var(--color-critical) 14%,transparent);border-color:color-mix(in srgb,var(--color-critical) 30%,transparent)}
 .status-chip-revoked{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 14%,transparent);border-color:color-mix(in srgb,var(--color-clay) 30%,transparent)}
-.status-chip-draft{color:var(--color-muted);background:var(--color-surface-muted);border-color:var(--color-border)}
+.status-chip-draft,.status-chip-inactive,.status-chip-archived{color:var(--color-muted);background:var(--color-surface-muted);border-color:var(--color-border)}
 
 .stat-card{display:flex;flex-direction:column;gap:var(--space-2)}
 .stat-card-top{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}

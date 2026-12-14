@@ -36,7 +36,7 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.aiAssistant,
       icon: <Sparkles size={15} />,
       variant: 'primary',
-      visible: permissions.canViewDocuments || permissions.canManageDocuments,
+      visible: permissions.canViewDocuments,
     },
     {
       id: 'upload-doc',
@@ -60,7 +60,7 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.search,
       icon: <Search size={15} />,
       variant: 'secondary',
-      visible: permissions.canViewDocuments || permissions.canManageDocuments,
+      visible: permissions.canViewDocuments,
     },
     {
       id: 'collections',
@@ -68,7 +68,7 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.collections,
       icon: <FolderKanban size={15} />,
       variant: 'secondary',
-      visible: permissions.canViewCollections || permissions.canManageCollections,
+      visible: permissions.canViewCollections,
     },
     {
       id: 'request-access',
@@ -92,7 +92,7 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.members,
       icon: <Users size={15} />,
       variant: 'secondary',
-      visible: permissions.canManageMembers,
+      visible: permissions.canManageMembers && permissions.canViewMembers,
     },
     {
       id: 'departments',
@@ -100,7 +100,7 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.departments,
       icon: <Building2 size={15} />,
       variant: 'secondary',
-      visible: permissions.canManageDepartments,
+      visible: permissions.canManageDepartments && permissions.canViewDepartments,
     },
     {
       id: 'settings',
@@ -108,11 +108,11 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       to: routePaths.settings,
       icon: <Settings size={15} />,
       variant: 'secondary',
-      visible: permissions.canManageOrg,
+      visible: permissions.canAccessSettings,
     },
   ]
 
-  const visibleActions = actions.filter((a) => a.visible).slice(0, 6)
+  const visibleActions = actions.filter((a) => a.visible)
   if (visibleActions.length === 0) return null
 
   return (

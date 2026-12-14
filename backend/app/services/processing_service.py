@@ -13,7 +13,7 @@ from typing import Any
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, desc, func
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.core.storage import StorageError, get_storage_backend
@@ -290,28 +290,29 @@ def list_processing_jobs(
     """List processing jobs scoped to an organization with queue metrics."""
     base_query = db.query(ProcessingJob).filter(ProcessingJob.organization_id == organization_id)
 
-    # Calculate queue metrics over all organization jobs
-    all_jobs = base_query.all()
-    total = len(all_jobs)
-    queued_count = sum(
-        1 for j in all_jobs if j.status in (ProcessingJobStatus.PENDING.value, ProcessingJobStatus.RETRY.value)
+    # Calculate queue metrics in SQL over all organization jobs without materializing rows
+    status_rows = db.execute(
+        select(ProcessingJob.status, func.count(ProcessingJob.id))
+        .where(ProcessingJob.organization_id == organization_id)
+        .group_by(ProcessingJob.status)
+    ).all()
+    counts_by_status = {row[0]: int(row[1]) for row in status_rows}
+    total = sum(counts_by_status.values())
+    queued_count = (
+        counts_by_status.get(ProcessingJobStatus.PENDING.value, 0)
+        + counts_by_status.get(ProcessingJobStatus.RETRY.value, 0)
     )
     running_count = sum(
-        1
-        for j in all_jobs
-        if j.status in (
+        counts_by_status.get(status_val, 0)
+        for status_val in (
             ProcessingJobStatus.PROCESSING.value,
             ProcessingJobStatus.OCR.value,
             ProcessingJobStatus.CHUNKING.value,
             ProcessingJobStatus.EMBEDDING.value,
         )
     )
-    completed_count = sum(
-        1 for j in all_jobs if j.status == ProcessingJobStatus.COMPLETED.value
-    )
-    failed_count = sum(
-        1 for j in all_jobs if j.status == ProcessingJobStatus.FAILED.value
-    )
+    completed_count = counts_by_status.get(ProcessingJobStatus.COMPLETED.value, 0)
+    failed_count = counts_by_status.get(ProcessingJobStatus.FAILED.value, 0)
 
     query = base_query
     if status_filter:

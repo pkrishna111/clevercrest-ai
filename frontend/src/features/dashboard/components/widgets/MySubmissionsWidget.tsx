@@ -9,9 +9,14 @@ import { formatRelativeTime, type WidgetSlice } from '../../types'
 export interface MySubmissionsWidgetProps {
   slice: WidgetSlice<Extract<GetDocumentsResult, { kind: 'success' }>>
   canUpload: boolean
+  canViewDocuments: boolean
 }
 
-export function MySubmissionsWidget({ slice, canUpload }: MySubmissionsWidgetProps) {
+export function MySubmissionsWidget({
+  slice,
+  canUpload,
+  canViewDocuments,
+}: MySubmissionsWidgetProps) {
   const entries = slice.data?.documents ?? []
   const total = slice.data?.total ?? entries.length
 
@@ -42,20 +47,24 @@ export function MySubmissionsWidget({ slice, canUpload }: MySubmissionsWidgetPro
           </Link>
         ) : undefined
       }
-      routePath={routePaths.documents}
-      routeLabel="View All Documents"
+      routePath={canViewDocuments ? routePaths.documents : undefined}
+      routeLabel={canViewDocuments ? 'View All Documents' : undefined}
       errorMessage={slice.errorMessage}
     >
       <ul className="cc-dash-list" aria-label="My submitted documents">
         {entries.slice(0, 5).map((entry) => (
           <li key={entry.document.id} className="cc-dash-list-item">
             <div className="cc-dash-list-main">
-              <Link
-                to={`/app/documents/${entry.document.id}`}
-                className="cc-dash-list-title cc-dash-list-link"
-              >
-                {entry.document.name}
-              </Link>
+              {canViewDocuments ? (
+                <Link
+                  to={`/app/documents/${entry.document.id}`}
+                  className="cc-dash-list-title cc-dash-list-link"
+                >
+                  {entry.document.name}
+                </Link>
+              ) : (
+                <p className="cc-dash-list-title">{entry.document.name}</p>
+              )}
               <p className="cc-dash-list-meta">
                 {entry.collectionName} &middot; {entry.document.version} &middot;{' '}
                 {formatRelativeTime(entry.raw?.updated_at ?? entry.document.updatedAt)}

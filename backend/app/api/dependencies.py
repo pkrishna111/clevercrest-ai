@@ -262,6 +262,29 @@ def require_any_permission(
     return dependency
 
 
+def get_membership_permission_names(
+    db: Session,
+    membership: OrganizationMembership | None,
+) -> set[str]:
+    """Return all effective permission names granted to a membership."""
+    if not membership or not membership.organization_role_id:
+        return set()
+
+    granted = set(
+        db.scalars(
+            select(Permission.name)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id == membership.organization_role_id)
+        ).all()
+    )
+
+    role = db.get(OrganizationRole, membership.organization_role_id)
+    if role and role.is_system and role.name in SYSTEM_ROLE_PERMISSION_NAMES:
+        granted |= set(SYSTEM_ROLE_PERMISSION_NAMES[role.name])
+
+    return granted
+
+
 def check_user_permission(db: Session, membership: OrganizationMembership, permission_name: str) -> bool:
     """Helper to check if a membership has a specific permission without raising an exception."""
     if not membership or not membership.organization_role_id:
@@ -275,4 +298,11 @@ def check_user_permission(db: Session, membership: OrganizationMembership, permi
         )
         .limit(1)
     )
-    return granted is not None
+    if granted is not None:
+        return True
+
+    role = db.get(OrganizationRole, membership.organization_role_id)
+    if role and role.is_system and role.name in SYSTEM_ROLE_PERMISSION_NAMES:
+        return permission_name in SYSTEM_ROLE_PERMISSION_NAMES[role.name]
+
+    return False

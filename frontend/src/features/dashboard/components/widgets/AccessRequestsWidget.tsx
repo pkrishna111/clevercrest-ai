@@ -16,7 +16,7 @@ export function AccessRequestsWidget({
   canManageCollections,
 }: AccessRequestsWidgetProps) {
   const requests = slice.data?.requests ?? []
-  const pendingCount = requests.filter((req) => req.status === 'pending').length
+  const pendingCount = slice.data?.pendingCount ?? requests.filter((req) => req.status === 'pending').length
 
   return (
     <DashboardWidgetShell

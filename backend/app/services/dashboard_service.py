@@ -6,7 +6,7 @@ import uuid
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.dependencies import check_user_permission
+from app.api.dependencies import get_membership_permission_names
 from app.models.audit_log import AuditLog
 from app.models.collection import Collection, CollectionStatus
 from app.models.conversation import Conversation
@@ -42,9 +42,12 @@ def _count_visible_members(
     if can_view_all:
         return int(
             db.scalar(
-                select(func.count(OrganizationMembership.id)).where(
+                select(func.count(OrganizationMembership.id))
+                .join(User, User.id == OrganizationMembership.user_id)
+                .where(
                     OrganizationMembership.organization_id == organization_id,
                     OrganizationMembership.status == OrganizationMembershipStatus.ACTIVE,
+                    User.status == UserStatus.ACTIVE,
                 )
             )
             or 0
@@ -123,28 +126,26 @@ def get_dashboard_overview(
     greeting_name = user.first_name if user else "Member"
     organization_name = org.name if org else "Organization"
 
-    # Effective permissions
-    can_view_members = check_user_permission(db, membership, "members.view")
-    can_view_collections = check_user_permission(db, membership, "collections.view")
+    # Effective permissions (resolved once with system-role fallback parity)
+    effective_permissions = get_membership_permission_names(db, membership)
+    can_view_members = "members.view" in effective_permissions
+    can_view_collections = "collections.view" in effective_permissions
     can_manage_collections = (
-        check_user_permission(db, membership, "collections.manage")
-        or check_user_permission(db, membership, "organization.manage")
+        "collections.manage" in effective_permissions
+        or "organization.manage" in effective_permissions
     )
-    can_view_documents = check_user_permission(db, membership, "documents.view")
+    can_view_documents = "documents.view" in effective_permissions
     can_manage_documents = (
-        check_user_permission(db, membership, "documents.manage")
-        or check_user_permission(db, membership, "organization.manage")
+        "documents.manage" in effective_permissions
+        or "organization.manage" in effective_permissions
     )
-    can_review_documents = (
-        check_user_permission(db, membership, "documents.review")
-        or check_user_permission(db, membership, "documents.approve")
-        or check_user_permission(db, membership, "documents.manage")
+    can_review_documents = bool(
+        {"documents.review", "documents.approve", "documents.manage"} & effective_permissions
     )
-    can_view_processing = (
-        check_user_permission(db, membership, "processing.view")
-        or check_user_permission(db, membership, "processing.manage")
+    can_view_processing = bool(
+        {"processing.view", "processing.manage"} & effective_permissions
     )
-    can_view_audit_logs = check_user_permission(db, membership, "audit_logs.view")
+    can_view_audit_logs = "audit_logs.view" in effective_permissions
 
     # 1. Permission- and Scope-Restricted Counts
     metrics: list[DashboardMetric] = []
@@ -225,9 +226,12 @@ def get_dashboard_overview(
                 db.scalar(
                     select(func.count())
                     .select_from(Document)
+                    .join(Collection, Collection.id == Document.collection_id)
                     .where(
                         Document.organization_id == organization_id,
                         Document.status == DocumentStatus.ACTIVE,
+                        Collection.organization_id == organization_id,
+                        Collection.status == CollectionStatus.ACTIVE,
                     )
                 )
                 or 0
@@ -416,7 +420,7 @@ def get_dashboard_overview(
                         [ReviewStatus.SUBMITTED, ReviewStatus.UNDER_REVIEW]
                     ),
                 )
-                .order_by(DocumentReview.created_at.desc())
+                .order_by(DocumentReview.submitted_at.desc(), DocumentReview.created_at.desc())
                 .limit(5)
             ).all()
         )

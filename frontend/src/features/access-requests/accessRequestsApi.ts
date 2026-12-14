@@ -62,7 +62,7 @@ export interface AccessRequestReviewPayload {
 }
 
 export type ListAccessRequestsResult =
-  | { kind: 'success'; requests: AccessRequestItem[]; total: number }
+  | { kind: 'success'; requests: AccessRequestItem[]; total: number; pendingCount?: number }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden' }
   | { kind: 'error'; status: number; message?: string }
@@ -134,6 +134,7 @@ function mapRawItem(raw: Record<string, unknown>): AccessRequestItem {
 export async function listAccessRequests(
   statusFilter?: string,
   organizationId?: string,
+  limit?: number,
 ): Promise<ListAccessRequestsResult> {
   try {
     const tenantId = await resolveTenantId(organizationId)
@@ -142,6 +143,9 @@ export async function listAccessRequests(
     const url = new URL(`${apiBaseUrl}/organizations/${tenantId}/access-requests`)
     if (statusFilter && statusFilter !== 'all') {
       url.searchParams.set('status', statusFilter)
+    }
+    if (limit !== undefined) {
+      url.searchParams.set('limit', String(limit))
     }
 
     const response = await fetch(url.toString(), {
@@ -159,12 +163,14 @@ export async function listAccessRequests(
     const data = (await response.json()) as {
       requests: Array<Record<string, unknown>>
       total: number
+      pending_count?: number | null
     }
 
     return {
       kind: 'success',
       requests: (data.requests || []).map(mapRawItem),
       total: data.total,
+      pendingCount: typeof data.pending_count === 'number' ? data.pending_count : undefined,
     }
   } catch {
     return { kind: 'network' }

@@ -20,6 +20,7 @@ import type { DashboardPermissions, WidgetSlice } from '../types'
 export interface DashboardMetricsGridProps {
   permissions: DashboardPermissions
   collections: WidgetSlice<CollectionSummary[]>
+  documentCount: WidgetSlice<number>
   departments: WidgetSlice<Department[]>
   approvals: WidgetSlice<Extract<GetApprovalQueueResult, { kind: 'success' }>>
   processing: WidgetSlice<Extract<GetProcessingJobsResult, { kind: 'success' }>>
@@ -30,6 +31,7 @@ export interface DashboardMetricsGridProps {
 export function DashboardMetricsGrid({
   permissions,
   collections,
+  documentCount,
   departments,
   approvals,
   processing,
@@ -38,6 +40,7 @@ export function DashboardMetricsGrid({
 }: DashboardMetricsGridProps) {
   const isInitialLoading =
     (permissions.canViewCollections && collections.status === 'loading') ||
+    (permissions.canViewDocuments && documentCount.status === 'loading') ||
     (permissions.canViewDepartments && departments.status === 'loading') ||
     (permissions.canReviewDocuments && approvals.status === 'loading') ||
     (permissions.canViewProcessing && processing.status === 'loading') ||
@@ -62,26 +65,37 @@ export function DashboardMetricsGrid({
 
   const cards: StatCardProps[] = []
 
-  if (permissions.canViewCollections && collections.status === 'success' && collections.data) {
-    const colList = collections.data
+  const activeCollections =
+    permissions.canViewCollections && collections.status === 'success' && collections.data
+      ? collections.data.filter((col) => col.status === 'active')
+      : null
+
+  if (activeCollections) {
     cards.push({
       id: 'collections',
       cardIndex: String(cards.length + 1).padStart(2, '0'),
       eyebrow: 'Knowledge',
       label: permissions.canManageCollections ? 'Collections' : 'Accessible Collections',
-      value: colList.length,
+      value: activeCollections.length,
       summary: permissions.canManageCollections
-        ? 'Knowledge shelves organizing approved organizational documents.'
+        ? 'Active knowledge shelves organizing organizational documents.'
         : 'Knowledge shelves you are authorized to access.',
       icon: <FolderKanban size={18} />,
       link: { label: 'Browse collections', routePath: routePaths.collections },
     })
+  }
 
-    if (permissions.canViewDocuments) {
-      const docTotal = permissions.canManageDocuments
-        ? colList.reduce((acc, col) => acc + col.documentCount, 0)
-        : colList.reduce((acc, col) => acc + col.approvedCount, 0)
+  if (permissions.canViewDocuments) {
+    let docTotal: number | null = null
+    if (activeCollections) {
+      docTotal = permissions.canManageDocuments
+        ? activeCollections.reduce((acc, col) => acc + col.documentCount, 0)
+        : activeCollections.reduce((acc, col) => acc + col.approvedCount, 0)
+    } else if (documentCount.status === 'success' && documentCount.data !== null) {
+      docTotal = documentCount.data
+    }
 
+    if (docTotal !== null) {
       cards.push({
         id: 'documents',
         cardIndex: String(cards.length + 1).padStart(2, '0'),
@@ -89,7 +103,7 @@ export function DashboardMetricsGrid({
         label: permissions.canManageDocuments ? 'Documents' : 'Accessible Documents',
         value: docTotal,
         summary: permissions.canManageDocuments
-          ? 'Controlled documents across all organization collections.'
+          ? 'Controlled documents across active organization collections.'
           : 'Published documents available in your accessible shelves.',
         icon: <FileText size={18} />,
         link: { label: 'View documents', routePath: routePaths.documents },
@@ -102,13 +116,16 @@ export function DashboardMetricsGrid({
       id: 'departments',
       cardIndex: String(cards.length + 1).padStart(2, '0'),
       eyebrow: 'Organization',
-      label: permissions.canManageDepartments ? 'Departments' : 'My Departments',
+      label: permissions.canViewAllDepartments ? 'Departments' : 'My Departments',
       value: departments.data.length,
-      summary: permissions.canManageDepartments
+      summary: permissions.canViewAllDepartments
         ? 'Active and configured departments in the organization.'
         : 'Departments you belong to within the organization.',
       icon: <Building2 size={18} />,
-      link: { label: 'View departments', routePath: routePaths.departments },
+      link: {
+        label: permissions.canManageDepartments ? 'Manage departments' : 'View departments',
+        routePath: routePaths.departments,
+      },
     })
   }
 

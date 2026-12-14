@@ -5,7 +5,7 @@ import type { OrganizationMembershipSummary } from '../roles-permissions/rolesPe
 import { getOrganization, type Organization } from '../../app/organizations/organizationsApi'
 import { getCollections, type CollectionSummary } from '../../app/collections/collectionsApi'
 import { getDepartments, type Department } from '../../app/departments/departmentsApi'
-import { getMySubmissions, type GetDocumentsResult } from '../../app/documents/documentsApi'
+import { getActiveDocumentCount, getMySubmissions, type GetDocumentsResult } from '../../app/documents/documentsApi'
 import { listConversations, type ConversationListResult } from '../../app/conversations/conversationsApi'
 import { getApprovalQueue, type GetApprovalQueueResult } from '../approval-queue/approvalQueueApi'
 import { getProcessingJobs, type GetProcessingJobsResult } from '../processing-jobs/processingJobsApi'
@@ -40,6 +40,7 @@ interface DashboardState {
   processing: WidgetSlice<Extract<GetProcessingJobsResult, { kind: 'success' }>>
   auditLogs: WidgetSlice<Extract<GetAuditEventsResult, { kind: 'success' }>>
   mySubmissions: WidgetSlice<Extract<GetDocumentsResult, { kind: 'success' }>>
+  documentCount: WidgetSlice<number>
   accessRequests: WidgetSlice<Extract<ListAccessRequestsResult, { kind: 'success' }>>
   notifications: WidgetSlice<Extract<GetNotificationsResult, { kind: 'success' }>>
   conversations: WidgetSlice<Extract<ConversationListResult, { kind: 'success' }>>
@@ -55,6 +56,7 @@ function createInitialState(permissions: DashboardPermissions): DashboardState {
     processing: initialSlice(permissions.canViewProcessing),
     auditLogs: initialSlice(permissions.canViewAuditLogs),
     mySubmissions: initialSlice(permissions.canUploadDocuments || permissions.canViewDocuments),
+    documentCount: initialSlice(permissions.canViewDocuments && !permissions.canViewCollections),
     accessRequests: initialSlice(permissions.canViewCollections),
     notifications: initialSlice(true),
     conversations: initialSlice(permissions.canViewDocuments),
@@ -102,13 +104,27 @@ async function fetchAllAuthorizedSlices(
     )
 
     tasks.push(
-      listAccessRequests(undefined, orgId).then((res) => {
+      listAccessRequests(undefined, orgId, 5).then((res) => {
         if (res.kind === 'success') {
           next.accessRequests = { status: 'success', data: res }
         } else if (res.kind === 'forbidden') {
           next.accessRequests = { status: 'forbidden', data: null }
         } else {
           next.accessRequests = { status: 'error', data: null, errorMessage: 'Could not load access requests.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewDocuments && !permissions.canViewCollections) {
+    tasks.push(
+      getActiveDocumentCount(orgId).then((res) => {
+        if (res.kind === 'success') {
+          next.documentCount = { status: 'success', data: res.total }
+        } else if (res.kind === 'forbidden') {
+          next.documentCount = { status: 'forbidden', data: null }
+        } else {
+          next.documentCount = { status: 'error', data: null, errorMessage: 'Could not load document count.' }
         }
       }),
     )
@@ -211,6 +227,16 @@ async function fetchAllAuthorizedSlices(
   )
 
   await Promise.allSettled(tasks)
+  if (permissions.canViewDocuments && permissions.canViewCollections && next.collections.status !== 'success') {
+    const countRes = await getActiveDocumentCount(orgId)
+    if (countRes.kind === 'success') {
+      next.documentCount = { status: 'success', data: countRes.total }
+    } else if (countRes.kind === 'forbidden') {
+      next.documentCount = { status: 'forbidden', data: null }
+    } else {
+      next.documentCount = { status: 'error', data: null, errorMessage: 'Could not load document count.' }
+    }
+  }
   next.lastUpdatedAt = new Date().toISOString()
   return next
 }
@@ -260,9 +286,9 @@ function DashboardWorkspace({ activeOrg }: DashboardWorkspaceProps) {
   }, [activeOrg.id, permissions])
 
   const assignedDepartments = useMemo(() => {
-    if (permissions.canManageDepartments) return []
+    if (permissions.canViewAllDepartments) return []
     return state.departments.data ?? []
-  }, [permissions.canManageDepartments, state.departments.data])
+  }, [permissions.canViewAllDepartments, state.departments.data])
 
   const hasOperationalWidgets =
     permissions.canReviewDocuments || permissions.canViewProcessing || permissions.canViewAuditLogs
@@ -285,6 +311,7 @@ function DashboardWorkspace({ activeOrg }: DashboardWorkspaceProps) {
       <DashboardMetricsGrid
         permissions={permissions}
         collections={state.collections}
+        documentCount={state.documentCount}
         departments={state.departments}
         approvals={state.approvals}
         processing={state.processing}
@@ -300,6 +327,7 @@ function DashboardWorkspace({ activeOrg }: DashboardWorkspaceProps) {
             <MySubmissionsWidget
               slice={state.mySubmissions}
               canUpload={permissions.canUploadDocuments}
+              canViewDocuments={permissions.canViewDocuments}
             />
           )}
           {permissions.canViewCollections && (
@@ -331,6 +359,7 @@ function DashboardWorkspace({ activeOrg }: DashboardWorkspaceProps) {
           {permissions.canViewDepartments && (
             <DepartmentShelvesWidget
               slice={state.departments}
+              canViewAllDepartments={permissions.canViewAllDepartments}
               canManageDepartments={permissions.canManageDepartments}
             />
           )}

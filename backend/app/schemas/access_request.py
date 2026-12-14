@@ -102,3 +102,4 @@ class AccessRequestListResponse(BaseModel):
 
     requests: list[AccessRequestResponse]
     total: int
+    pending_count: int | None = None

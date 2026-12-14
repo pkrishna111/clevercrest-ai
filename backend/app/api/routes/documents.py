@@ -101,6 +101,10 @@ def list_documents(
     search: str | None = Query(None, description="Filter by document name"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
+    active_collections_only: bool = Query(
+        False,
+        description="When true, exclude documents belonging to archived collections",
+    ),
     current_membership: OrganizationMembership = Depends(
         require_permission("documents.view")
     ),
@@ -133,6 +137,7 @@ def list_documents(
         limit=limit,
         only_published=only_published,
         accessible_collection_ids=accessible_collection_ids,
+        active_collections_only=active_collections_only,
     )
 
 
@@ -147,6 +152,10 @@ def list_my_submissions(
     search: str | None = Query(None, description="Filter by document name"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
+    active_collections_only: bool = Query(
+        False,
+        description="When true, exclude documents belonging to archived collections",
+    ),
     current_membership: OrganizationMembership = Depends(
         require_any_permission("documents.upload", "documents.manage", "documents.view")
     ),
@@ -566,6 +575,10 @@ def list_document_versions(
     document_id: UUID,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
+    active_collections_only: bool = Query(
+        False,
+        description="When true, exclude documents belonging to archived collections",
+    ),
     current_membership: OrganizationMembership = Depends(
         require_permission("documents.view")
     ),

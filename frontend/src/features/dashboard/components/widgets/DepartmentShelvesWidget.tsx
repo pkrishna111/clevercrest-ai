@@ -7,11 +7,13 @@ import type { WidgetSlice } from '../../types'
 
 export interface DepartmentShelvesWidgetProps {
   slice: WidgetSlice<Department[]>
+  canViewAllDepartments: boolean
   canManageDepartments: boolean
 }
 
 export function DepartmentShelvesWidget({
   slice,
+  canViewAllDepartments,
   canManageDepartments,
 }: DepartmentShelvesWidgetProps) {
   const departments = slice.data ?? []
@@ -19,7 +21,7 @@ export function DepartmentShelvesWidget({
   return (
     <DashboardWidgetShell
       eyebrow="Organization Structure"
-      title={canManageDepartments ? 'Department Distribution' : 'My Departments'}
+      title={canViewAllDepartments ? 'Department Distribution' : 'My Departments'}
       status={slice.status}
       badge={
         slice.status === 'success' ? (
@@ -29,9 +31,9 @@ export function DepartmentShelvesWidget({
         ) : undefined
       }
       isEmpty={departments.length === 0}
-      emptyTitle={canManageDepartments ? 'No departments created' : 'No departments assigned'}
+      emptyTitle={canViewAllDepartments ? 'No departments created' : 'No departments assigned'}
       emptyDescription={
-        canManageDepartments
+        canViewAllDepartments
           ? 'Create departments to organize teams and scope knowledge collections.'
           : 'You are not currently assigned to a department. You can still access organization-wide knowledge.'
       }
@@ -56,7 +58,7 @@ export function DepartmentShelvesWidget({
                   <Users size={12} style={{ marginRight: '0.25rem', verticalAlign: '-1px' }} />
                   {count}
                 </Badge>
-                {canManageDepartments && dept.status !== 'active' && (
+                {canViewAllDepartments && dept.status !== 'active' && (
                   <Badge status={dept.status} size="sm" />
                 )}
               </div>

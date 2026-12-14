@@ -15,7 +15,7 @@ export function KnowledgeShelvesWidget({
   slice,
   canManageCollections,
 }: KnowledgeShelvesWidgetProps) {
-  const collections = slice.data ?? []
+  const collections = (slice.data ?? []).filter((col) => col.status === 'active')
 
   return (
     <DashboardWidgetShell

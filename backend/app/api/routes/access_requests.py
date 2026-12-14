@@ -222,10 +222,27 @@ def list_access_requests(
         skip=skip,
         limit=limit,
     )
+    total = access_request_service.count_access_requests(
+        db=db,
+        organization_id=current_membership.organization_id,
+        user_id=user_id,
+        status_filter=status_filter,
+        department_id=department_id,
+        search=search,
+    )
+    pending_count = access_request_service.count_access_requests(
+        db=db,
+        organization_id=current_membership.organization_id,
+        user_id=user_id,
+        status_filter="pending",
+        department_id=department_id,
+        search=search,
+    )
 
     return AccessRequestListResponse(
         requests=[_to_response(r) for r in requests],
-        total=len(requests),
+        total=total,
+        pending_count=pending_count,
     )
 
 

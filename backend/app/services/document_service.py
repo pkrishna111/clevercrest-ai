@@ -28,7 +28,7 @@ from app.core.storage import (
     get_storage_backend,
 )
 from app.services.vector_store import VectorIndexService
-from app.models.collection import Collection
+from app.models.collection import Collection, CollectionStatus
 from app.models.document import Document, DocumentStatus, DocumentVersion
 from app.schemas.document import (
     DocumentListResponse,
@@ -267,6 +267,7 @@ def list_documents(
     only_published: bool = True,
     uploader_id: uuid.UUID | None = None,
     accessible_collection_ids: set[uuid.UUID] | None = None,
+    active_collections_only: bool = False,
 ) -> DocumentListResponse:
     """List documents belonging to the specified organization."""
     if accessible_collection_ids is not None and len(accessible_collection_ids) == 0:
@@ -284,8 +285,17 @@ def list_documents(
         )
     )
 
+    active_collection_subq = None
+    if active_collections_only:
+        active_collection_subq = select(Collection.id).where(
+            Collection.organization_id == organization_id,
+            Collection.status == CollectionStatus.ACTIVE,
+        )
+
     if accessible_collection_ids is not None:
         query = query.where(Document.collection_id.in_(accessible_collection_ids))
+    if active_collection_subq is not None:
+        query = query.where(Document.collection_id.in_(active_collection_subq))
 
     if only_published:
         query = query.where(
@@ -316,6 +326,10 @@ def list_documents(
         query = query.where(Document.name.ilike(term))
 
     count_query = select(func.count(Document.id)).where(Document.organization_id == organization_id)
+    if accessible_collection_ids is not None:
+        count_query = count_query.where(Document.collection_id.in_(accessible_collection_ids))
+    if active_collection_subq is not None:
+        count_query = count_query.where(Document.collection_id.in_(active_collection_subq))
     if only_published:
         count_query = count_query.where(
             or_(

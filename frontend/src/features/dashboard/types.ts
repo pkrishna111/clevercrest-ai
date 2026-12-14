@@ -14,6 +14,7 @@ export interface DashboardPermissions {
   isOwner: boolean
   canViewOrg: boolean
   canManageOrg: boolean
+  canAccessSettings: boolean
   canViewMembers: boolean
   canManageMembers: boolean
   canViewCollections: boolean
@@ -25,6 +26,7 @@ export interface DashboardPermissions {
   canViewProcessing: boolean
   canViewAuditLogs: boolean
   canViewDepartments: boolean
+  canViewAllDepartments: boolean
   canManageDepartments: boolean
 }
 
@@ -35,13 +37,17 @@ export function resolveDashboardPermissions(
 ): DashboardPermissions {
   const perms = new Set(permissions ?? [])
   const isOwner = Boolean(roleIsSystem && roleName === 'owner')
+  const isAdmin = Boolean(roleIsSystem && roleName === 'admin')
+  const canViewOrg = perms.has('organization.view')
+  const canManageOrg = perms.has('organization.manage') || isOwner
 
   return {
     isOwner,
-    canViewOrg: perms.has('organization.view'),
-    canManageOrg: perms.has('organization.manage') || isOwner,
+    canViewOrg,
+    canManageOrg,
+    canAccessSettings: canViewOrg && (canManageOrg || perms.has('settings.manage')),
     canViewMembers: perms.has('members.view'),
-    canManageMembers: perms.has('members.manage') || perms.has('organization.manage') || isOwner,
+    canManageMembers: perms.has('members.manage') || isOwner,
     canViewCollections: perms.has('collections.view'),
     canManageCollections: perms.has('collections.manage') || perms.has('organization.manage'),
     canViewDocuments: perms.has('documents.view'),
@@ -52,7 +58,9 @@ export function resolveDashboardPermissions(
     canViewProcessing: perms.has('processing.view') || perms.has('processing.manage'),
     canViewAuditLogs: perms.has('audit_logs.view'),
     canViewDepartments: perms.has('departments.view'),
-    canManageDepartments: perms.has('departments.manage') || perms.has('organization.manage') || isOwner,
+    canViewAllDepartments:
+      isOwner || isAdmin || perms.has('organization.manage') || perms.has('members.manage'),
+    canManageDepartments: perms.has('departments.manage') || isOwner,
   }
 }
 

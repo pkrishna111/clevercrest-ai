@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.access_request import AccessRequest, AccessRequestStatus
@@ -158,28 +158,16 @@ def create_access_request(
     return req
 
 
-def list_access_requests(
-    db: Session,
+def _apply_access_request_filters(
+    query,
     *,
     organization_id: uuid.UUID,
     user_id: uuid.UUID | None = None,
     status_filter: str | None = None,
     department_id: uuid.UUID | None = None,
     search: str | None = None,
-    skip: int = 0,
-    limit: int | None = None,
-) -> list[AccessRequest]:
-    """List access requests in the organization."""
-    query = (
-        select(AccessRequest)
-        .options(
-            joinedload(AccessRequest.collection).joinedload(Collection.department),
-            joinedload(AccessRequest.department),
-            joinedload(AccessRequest.requester),
-            joinedload(AccessRequest.reviewer),
-        )
-        .where(AccessRequest.organization_id == organization_id)
-    )
+):
+    query = query.where(AccessRequest.organization_id == organization_id)
 
     if user_id is not None:
         query = query.where(AccessRequest.requester_user_id == user_id)
@@ -197,12 +185,42 @@ def list_access_requests(
     if status_filter:
         query = query.where(AccessRequest.status == status_filter)
 
-    if search:
+    if search and search.strip():
         search_pattern = f"%{search.strip()}%"
         query = query.outerjoin(Collection, AccessRequest.collection_id == Collection.id).where(
             (Collection.name.ilike(search_pattern))
             | (AccessRequest.reason.ilike(search_pattern))
         )
+
+    return query
+
+
+def list_access_requests(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
+    status_filter: str | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    skip: int = 0,
+    limit: int | None = None,
+) -> list[AccessRequest]:
+    """List access requests in the organization."""
+    query = select(AccessRequest).options(
+        joinedload(AccessRequest.collection).joinedload(Collection.department),
+        joinedload(AccessRequest.department),
+        joinedload(AccessRequest.requester),
+        joinedload(AccessRequest.reviewer),
+    )
+    query = _apply_access_request_filters(
+        query,
+        organization_id=organization_id,
+        user_id=user_id,
+        status_filter=status_filter,
+        department_id=department_id,
+        search=search,
+    )
 
     query = query.order_by(AccessRequest.created_at.desc())
     if skip > 0:
@@ -211,6 +229,27 @@ def list_access_requests(
         query = query.limit(limit)
 
     return list(db.scalars(query).all())
+
+
+def count_access_requests(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
+    status_filter: str | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+) -> int:
+    """Count matching access requests in the organization without pagination."""
+    query = _apply_access_request_filters(
+        select(func.count(AccessRequest.id)),
+        organization_id=organization_id,
+        user_id=user_id,
+        status_filter=status_filter,
+        department_id=department_id,
+        search=search,
+    )
+    return int(db.scalar(query) or 0)
 
 
 def review_access_request(
