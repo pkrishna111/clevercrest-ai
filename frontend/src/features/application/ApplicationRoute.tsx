@@ -1,10 +1,17 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { routePaths } from '../../app/router/routes'
 import { AppShell } from '../../app/AppShell'
+import { ActiveOrgProvider } from '../../app/auth/ActiveOrgContext'
 import { ModulePlaceholder } from '../foundation/ModulePlaceholder'
 
 export function AuthenticatedLayout() {
-  return <AppShell><Outlet /></AppShell>
+  return (
+    <ActiveOrgProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </ActiveOrgProvider>
+  )
 }
 
 export function AuthenticatedRootRedirect() {
@@ -41,14 +48,6 @@ export function ApprovalQueuePlaceholder() {
 
 export function ProcessingJobsPlaceholder() {
   return <ModulePlaceholder eyebrow="Operations" title="Processing jobs" description="Ingestion, extraction, chunking, embedding, and indexing progress." />
-}
-
-export function MembersPlaceholder() {
-  return <ModulePlaceholder eyebrow="Organization" title="Members" description="People with access to this organization and their role." />
-}
-
-export function RolesPermissionsPlaceholder() {
-  return <ModulePlaceholder eyebrow="Organization" title="Roles &amp; Permissions" description="Role catalog and permission assignments for this organization." />
 }
 
 export function AccessRequestsPlaceholder() {

@@ -43,6 +43,53 @@ class Settings(BaseSettings):
     auth_rate_limit_requests: int = 5
     auth_rate_limit_window_seconds: int = 60
 
+    storage_type: str = "local"
+    storage_local_root: str = "storage_data/documents"
+    max_upload_file_size_bytes: int = 50 * 1024 * 1024
+
+    # Module 11: Document Processing Engine Settings
+    tesseract_cmd: str | None = None
+    ocr_enabled: bool = True
+    ocr_timeout_seconds: int = 30
+    ocr_default_language: str = "eng"
+    chunk_target_size: int = 1000
+    chunk_target_overlap: int = 150
+    chunk_max_size: int = 1500
+
+    # Module 12: Embedding Layer Settings
+    embedding_provider: str = "fastembed"
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+    embedding_dimensions: int = 384
+    embedding_batch_size: int = 64
+    embedding_cache_dir: str | None = None
+
+    # Module 13: Vector Store and Indexing Settings
+    vector_store_type: str = "chroma"
+    vector_store_path: str = "storage_data/vector_store"
+    vector_collection_name: str = "clevercrest_knowledge"
+
+    # Module 15: RAG Service & LLM Provider Settings
+    llm_provider: str = "openrouter"
+    llm_model_name: str = "meta-llama/llama-3.1-8b-instruct:free"
+    llm_api_key: str | None = None
+    llm_api_base_url: str | None = None
+    llm_temperature: float = 0.0
+    llm_timeout_seconds: int = 30
+    llm_max_output_tokens: int = 2048
+    rag_max_context_chars: int = 6000
+    rag_default_top_k: int = 5
+    rag_default_min_score: float = 0.52
+
+    # OpenRouter LLM Gateway Settings
+    openrouter_api_key: str | None = None
+    openrouter_model_name: str = "meta-llama/llama-3.1-8b-instruct:free"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
+    # Groq LLM Gateway Settings
+    groq_api_key: str | None = None
+    groq_model_name: str = "llama-3.3-70b-versatile"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -60,6 +107,7 @@ class Settings(BaseSettings):
             "auth_cookie_secure",
             "smtp_use_tls",
             "auth_rate_limit_enabled",
+            "ocr_enabled",
         }
 
         for field in boolean_fields:
@@ -75,9 +123,9 @@ class Settings(BaseSettings):
 
     @property
     def effective_auth_cookie_secure(self) -> bool:
-        if self.app_env != "development":
-            return True
-        return self.auth_cookie_secure
+        if self.app_env in ("development", "test"):
+            return self.auth_cookie_secure
+        return True
 
 
 settings = Settings()

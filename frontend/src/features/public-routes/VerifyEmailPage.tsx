@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { routePaths } from '../../app/router/routes'
 import { CrestMark } from '../../components/brand/CrestMark'
@@ -73,7 +73,63 @@ export function VerifyEmailPage() {
     void verifyEmail()
   }, [token, verifyEmail])
 
+  const invitationToken = searchParams.get('invitation_token')
+  const loginUrl = invitationToken
+    ? `${routePaths.login}?invitation_token=${encodeURIComponent(invitationToken)}`
+    : routePaths.login
+
   const content = statusCopy[status]
 
-  return <main className="verify-email-page"><header className="verify-email-header"><Link className="brand" to={routePaths.app} aria-label="CleverCrest"><CrestMark /><span>CleverCrest</span></Link><ThemeToggle /></header><div className="verify-email-layout"><section className="verify-email-identity" aria-labelledby="verify-identity-title"><div className="verify-email-crest" aria-hidden="true"><span /><span /><span /></div><p className="eyebrow">CleverCrest AI</p><h1 id="verify-identity-title">Secure organizational knowledge, thoughtfully connected.</h1><p>Verification keeps your access to CleverCrest deliberate and dependable.</p></section><section className="verify-email-panel" aria-labelledby="verification-title"><div className={`verification-status verification-status--${status}`} role="status" aria-live="polite" aria-atomic="true"><span className="verification-status-mark" aria-hidden="true" /><span>{content.label}</span></div><h2 id="verification-title">{content.title}</h2><p>{content.message}</p>{status === 'loading' && <span className="verification-loading" aria-hidden="true" />}{status === 'success' && <Link className="verification-action verification-action--primary" to={routePaths.login}>Continue to login</Link>}{(status === 'rejected' || status === 'missing') && <Link className="verification-action verification-action--secondary" to={routePaths.login}>Back to login</Link>}{status === 'unavailable' && <div className="verification-actions"><button className="verification-action verification-action--primary" type="button" onClick={() => void verifyEmail()}>Try again</button><Link className="verification-action verification-action--secondary" to={routePaths.login}>Back to login</Link></div>}</section></div></main>
+  return (
+    <main className="verify-email-page">
+      <header className="verify-email-header">
+        <Link className="brand" to={routePaths.app} aria-label="CleverCrest">
+          <CrestMark />
+          <span>CleverCrest</span>
+        </Link>
+        <ThemeToggle />
+      </header>
+      <div className="verify-email-layout">
+        <section className="verify-email-identity" aria-labelledby="verify-identity-title">
+          <div className="verify-email-crest" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <p className="eyebrow">CleverCrest AI</p>
+          <h1 id="verify-identity-title">Secure organizational knowledge, thoughtfully connected.</h1>
+          <p>Verification keeps your access to CleverCrest deliberate and dependable.</p>
+        </section>
+        <section className="verify-email-panel" aria-labelledby="verification-title">
+          <div className={`verification-status verification-status--${status}`} role="status" aria-live="polite" aria-atomic="true">
+            <span className="verification-status-mark" aria-hidden="true" />
+            <span>{content.label}</span>
+          </div>
+          <h2 id="verification-title">{content.title}</h2>
+          <p>{content.message}</p>
+          {status === 'loading' && <span className="verification-loading" aria-hidden="true" />}
+          {status === 'success' && (
+            <Link className="verification-action verification-action--primary" to={loginUrl}>
+              Continue to login
+            </Link>
+          )}
+          {(status === 'rejected' || status === 'missing') && (
+            <Link className="verification-action verification-action--secondary" to={loginUrl}>
+              Back to login
+            </Link>
+          )}
+          {status === 'unavailable' && (
+            <div className="verification-actions">
+              <button className="verification-action verification-action--primary" type="button" onClick={() => void verifyEmail()}>
+                Try again
+              </button>
+              <Link className="verification-action verification-action--secondary" to={loginUrl}>
+                Back to login
+              </Link>
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  )
 }

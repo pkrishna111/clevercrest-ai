@@ -9,6 +9,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.permission_catalogue import (
+    PERMISSION_CATALOGUE,
+    PERMISSION_NAMES,
+    SYSTEM_ROLE_NAMES,
+    SYSTEM_ROLE_PERMISSION_NAMES,
+)
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -62,7 +68,7 @@ class PasswordResetError(Exception):
 @dataclass(frozen=True)
 class RegistrationResult:
     user: User
-    organization: Organization
+    organization: Organization | None
     verification_token: str
 
 @dataclass(frozen=True)
@@ -121,101 +127,38 @@ ROLE_NAME_TO_MEMBERSHIP_ROLE = {
     "viewer": OrganizationMembershipRole.VIEWER,
 }
 
-# Permission catalogue for system roles.
-# This mirrors the seed data in the Alembic migration
-# (a1b2c3d4e5f6_seed_permissions_and_role_mappings.py).
-SYSTEM_ROLE_PERMISSIONS = {
-    "owner": [
-        "organization.view",
-        "organization.manage",
-        "members.view",
-        "members.manage",
-        "roles.view",
-        "roles.manage",
-        "documents.view",
-        "documents.upload",
-        "documents.delete",
-        "documents.review",
-        "documents.approve",
-        "documents.reject",
-        "collections.view",
-        "collections.manage",
-        "audit_logs.view",
-        "settings.view",
-        "settings.manage",
-    ],
-    "admin": [
-        "organization.view",
-        "organization.manage",
-        "members.view",
-        "members.manage",
-        "roles.view",
-        "roles.manage",
-        "documents.view",
-        "documents.upload",
-        "documents.delete",
-        "documents.review",
-        "documents.approve",
-        "documents.reject",
-        "collections.view",
-        "collections.manage",
-        "audit_logs.view",
-        "settings.view",
-        "settings.manage",
-    ],
-    "member": [
-        "organization.view",
-        "members.view",
-        "roles.view",
-        "documents.view",
-        "collections.view",
-        "settings.view",
-    ],
-    "viewer": [
-        "organization.view",
-        "documents.view",
-        "collections.view",
-    ],
-}
+# The permission catalogue and the system role mappings live in
+# `app.core.permission_catalogue`, which is the single source of truth shared
+# with `app.services.rbac_service`. They used to be duplicated here and in the
+# seed migration; `tests/test_permission_catalogue.py` now asserts the
+# migration and this module still agree, so they cannot drift apart silently.
+SYSTEM_ROLE_PERMISSIONS = SYSTEM_ROLE_PERMISSION_NAMES
 
 
 def _ensure_permissions(db: Session) -> dict[str, Permission]:
-    """Ensure all permissions exist and return a name->Permission mapping."""
+    """Ensure all permissions exist and return a name->Permission mapping.
+
+    Permissions are global rows with a unique name, so an existing row is
+    always reused and never duplicated.
+    """
     permission_map: dict[str, Permission] = {}
 
-    all_permissions = {
-        "organization.view",
-        "organization.manage",
-        "members.view",
-        "members.manage",
-        "roles.view",
-        "roles.manage",
-        "documents.view",
-        "documents.upload",
-        "documents.delete",
-        "documents.review",
-        "documents.approve",
-        "documents.reject",
-        "collections.view",
-        "collections.manage",
-        "audit_logs.view",
-        "settings.view",
-        "settings.manage",
-    }
+    all_permissions = PERMISSION_NAMES
 
     existing = db.query(Permission).filter(
         Permission.name.in_(all_permissions)
     ).all()
     existing_by_name = {p.name: p for p in existing}
 
-    for name in all_permissions:
+    for name, description in PERMISSION_CATALOGUE:
         if name in existing_by_name:
             permission_map[name] = existing_by_name[name]
-        else:
-            perm = Permission(name=name)
-            db.add(perm)
-            db.flush()
-            permission_map[name] = perm
+            continue
+
+        perm = Permission(name=name, description=description)
+        db.add(perm)
+        db.flush()
+        permission_map[name] = perm
 
     return permission_map
 
@@ -231,7 +174,7 @@ def _create_system_roles_with_permissions(
 
     roles: dict[str, OrganizationRole] = {}
 
-    for role_name in ("owner", "admin", "member", "viewer"):
+    for role_name in SYSTEM_ROLE_NAMES:
         role = OrganizationRole(
             organization_id=organization_id,
             name=role_name,
@@ -256,7 +199,8 @@ def register_user(
     password: str,
     first_name: str,
     last_name: str | None,
-    organization_name: str,
+    organization_name: str | None = None,
+    invitation_token: str | None = None,
 ) -> RegistrationResult:
     normalized_email = normalize_email(email)
 
@@ -270,6 +214,52 @@ def register_user(
         raise EmailAlreadyRegisteredError(
             "An account with this email already exists."
         )
+
+    if invitation_token:
+        from app.services import invitation_service
+        invitation = invitation_service.get_invitation_by_token(db, invitation_token)
+        if normalize_email(invitation.email) != normalized_email:
+            raise invitation_service.InvitationEmailMismatchError(
+                "This invitation was issued to a different email address."
+            )
+
+        user = User(
+            email=normalized_email,
+            password_hash=hash_password(password),
+            first_name=first_name,
+            last_name=last_name,
+            is_email_verified=False,
+        )
+        db.add(user)
+        db.flush()
+
+        raw_verification_token = generate_token()
+        verification_token = EmailVerificationToken(
+            user_id=user.id,
+            token_hash=hash_token(raw_verification_token),
+            expires_at=(
+                datetime.now(timezone.utc)
+                + timedelta(hours=settings.email_verification_token_expire_hours)
+            ),
+        )
+        db.add(verification_token)
+
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+        db.refresh(user)
+
+        return RegistrationResult(
+            user=user,
+            organization=None,
+            verification_token=raw_verification_token,
+        )
+
+    if not organization_name:
+        raise ValueError("Organization name is required when not registering with an invitation.")
 
     organization_slug = generate_unique_organization_slug(
         db,

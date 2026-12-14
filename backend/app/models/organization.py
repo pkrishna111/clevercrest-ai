@@ -1,4 +1,4 @@
-﻿import enum
+import enum
 import uuid
 from datetime import datetime
 
@@ -87,3 +87,19 @@ class Organization(Base):
         back_populates="organization",
         passive_deletes=True,
     )
+
+    departments: Mapped[list["Department"]] = relationship(
+        back_populates="organization",
+        passive_deletes=True,
+    )
+
+    collections: Mapped[list["Collection"]] = relationship(
+        back_populates="organization",
+        passive_deletes=True,
+    )
+
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="organization",
+        passive_deletes=True,
+    )
+

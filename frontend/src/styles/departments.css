@@ -1,0 +1,207 @@
+/* Departments — follows the Members editorial recipe (DESIGN.md §10-13,
+   §29-30). Existing tokens only, a single 760px breakpoint, and light
+   and dark both driven by the shared theme tokens. Every class is
+   scoped to `departments-` so these rules cannot affect other modules. */
+
+/* Page */
+.departments-page{max-width:70rem}
+.departments-header{max-width:48rem;margin-bottom:var(--space-6)}
+.departments-title{max-width:40rem;margin-top:var(--space-3);font-size:clamp(2rem,4vw,2.5rem);font-weight:600;letter-spacing:-.02em;line-height:var(--line-height-page-title)}
+.departments-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
+.departments-state{max-width:38rem;color:var(--color-muted);font-size:1rem;line-height:1.6}
+.departments-state-error{max-width:38rem;padding:var(--space-5);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-card);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.departments-state-error .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
+.departments-state-error p:last-child{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.departments-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+/* Controls row: the summary on the left, the new-department action on the right. */
+.departments-controls{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-5);flex-wrap:wrap;margin-bottom:var(--space-4)}
+.departments-summary{margin:0;color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+
+/* Department status chips. Scoped to the page so the shared chip base is
+   reused without recoloring chips on other modules. State is stated in
+   words by the chip itself, never by colour alone. */
+.departments-page .status-chip-active{color:var(--color-success);background:color-mix(in srgb,var(--color-success) 14%,transparent);border-color:color-mix(in srgb,var(--color-success) 30%,transparent)}
+.departments-page .status-chip-inactive{color:var(--color-muted);background:var(--color-surface-muted);border-color:var(--color-border)}
+
+/* Table — follows the members-table recipe: base rules here, and a stacked
+   list below the 760px breakpoint. */
+.departments-table{width:100%;border-collapse:collapse;text-align:left}
+.departments-table th{padding:var(--space-2) var(--space-3) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.departments-table td{padding:var(--space-4) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-text);font-size:var(--font-size-body);vertical-align:top;overflow-wrap:anywhere}
+.departments-table th:first-child,.departments-table td:first-child{padding-left:0}
+.departments-table th:last-child,.departments-table td:last-child{padding-right:0}
+.departments-table tbody tr{transition:background .15s ease}
+.departments-table tbody tr:hover{background:color-mix(in srgb,var(--color-sage) 7%,transparent)}
+.departments-table tbody tr:last-child td{border-bottom:0}
+.departments-cell-name{display:block}
+.departments-cell-name-value{display:block;color:var(--color-ink);font-weight:600}
+.departments-cell-note{display:block;margin-top:.125rem;color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:400}
+.departments-cell-description{display:block;color:var(--color-muted)}
+.departments-cell-members{display:block;font-variant-numeric:tabular-nums}
+.departments-cell-action{white-space:normal}
+
+/* Row actions — text buttons rather than an icon set, matching the members table. */
+.departments-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3)}
+.departments-action{color:var(--color-brand-strong);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.04em;background:none;border:0;padding:0;cursor:pointer}
+.departments-action:hover:not(:disabled){text-decoration:underline}
+.departments-action:disabled{cursor:not-allowed;opacity:.5;text-decoration:none}
+.departments-action:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.departments-action-danger{color:var(--color-critical)}
+.departments-action-danger:hover:not(:disabled){color:color-mix(in srgb,var(--color-critical) 80%,var(--color-ink))}
+
+/* Empty states */
+.departments-empty{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
+.departments-empty p{margin-top:0!important;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
+.departments-footnote{max-width:44rem;margin-top:var(--space-6);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+
+/* Inline confirmation, the same substitute for a modal dialog that Members uses. */
+.departments-confirm{max-width:26rem;padding:var(--space-4);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-button);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.departments-confirm .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
+.departments-confirm p:last-child{margin-top:0;color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.departments-confirm-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3);margin-top:var(--space-4)}
+
+/* Result notices */
+.departments-notice{max-width:44rem;margin-bottom:var(--space-5);padding:var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-button);background:var(--color-surface-muted)}
+.departments-notice .eyebrow{margin:0 0 var(--space-2)}
+.departments-notice p:last-child{margin-top:0;color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.departments-notice-success{border-color:color-mix(in srgb,var(--color-success) 40%,var(--color-border));background:color-mix(in srgb,var(--color-success) 8%,var(--color-surface))}
+.departments-notice-success .eyebrow{color:var(--color-success)}
+.departments-notice-error{border-color:color-mix(in srgb,var(--color-critical) 40%,var(--color-border));background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
+.departments-notice-error .eyebrow{color:var(--color-critical)}
+
+/* Panels. `foundation-card` supplies the card surface, so only the spacing
+   and the form controls are set here. */
+.departments-panel{margin-top:var(--space-6)}
+.departments-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);flex-wrap:wrap}
+.departments-form{margin-top:var(--space-5);display:grid;gap:var(--space-5)}
+.departments-field{display:grid;gap:var(--space-2)}
+.departments-label{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
+.departments-hint{margin:0;color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+.departments-field-error{margin:0;color:var(--color-clay);font-size:var(--font-size-metadata);font-weight:500;line-height:1.5}
+.departments-input,.departments-textarea,.departments-select{width:100%;min-height:2.875rem;padding:0 var(--space-3);border:1px solid var(--color-border-strong);border-radius:.5625rem;color:var(--color-text);background:var(--color-surface-secondary);font-family:inherit;font-size:var(--font-size-body)}.departments-select option{background-color:var(--color-surface-elevated);color:var(--color-text)}
+.departments-textarea{min-height:6.5rem;padding:var(--space-3);resize:vertical;line-height:var(--line-height-body)}
+.departments-input:hover,.departments-textarea:hover,.departments-select:hover{border-color:var(--color-sage)}
+.departments-input:focus,.departments-textarea:focus,.departments-select:focus{border-color:var(--color-brand);outline:2px solid color-mix(in srgb,var(--color-focus) 28%,transparent);outline-offset:1px}
+.departments-input:disabled,.departments-textarea:disabled,.departments-select:disabled{cursor:not-allowed;opacity:.7}
+.departments-input[aria-invalid='true'],.departments-textarea[aria-invalid='true'],.departments-select[aria-invalid='true']{border-color:var(--color-clay)}
+.departments-form-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3)}
+
+/* Buttons (§10) */
+.departments-button-primary,.departments-button-secondary,.departments-button-danger{display:inline-flex;align-items:center;justify-content:center;min-height:2.5rem;padding:0 var(--space-4);border-radius:var(--radius-button);font-size:var(--font-size-body);font-weight:600;text-decoration:none}
+.departments-button-primary{min-height:2.875rem;padding:0 var(--space-5);border:1px solid var(--color-brand);background:var(--color-brand);color:var(--color-surface)}
+.departments-button-primary:hover:not(:disabled){background:var(--color-brand-strong)}
+.departments-button-primary:disabled{cursor:not-allowed;opacity:.55}
+.departments-button-secondary{border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text)}
+.departments-button-secondary:hover{border-color:var(--color-brand)}
+.departments-button-danger{border:1px solid color-mix(in srgb,var(--color-critical) 56%,var(--color-border));background:var(--color-surface);color:var(--color-critical)}
+.departments-button-danger:hover:not(:disabled){background:color-mix(in srgb,var(--color-critical) 10%,var(--color-surface))}
+
+/* KPI Grid & Cards */
+.departments-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.departments-kpi-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s ease, transform .15s ease;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.departments-kpi-card:hover {
+  border-color: var(--color-brand);
+  transform: translateY(-1px);
+}
+
+.departments-kpi-card.is-active {
+  border-color: var(--color-brand);
+  background: color-mix(in srgb, var(--color-brand) 6%, var(--color-surface));
+  outline: 2px solid color-mix(in srgb, var(--color-brand) 30%, transparent);
+}
+
+.departments-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.departments-kpi-label {
+  font-size: var(--font-size-metadata);
+  color: var(--color-muted);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.departments-kpi-val {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  margin: var(--space-1) 0;
+}
+
+.departments-kpi-sub {
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
+@media (max-width: 900px) {
+  .departments-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 540px) {
+  .departments-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Members panel */
+.departments-panel-body{margin-top:var(--space-4);display:grid;gap:var(--space-4)}
+.departments-members{margin-top:0;display:grid;gap:var(--space-3)}
+.departments-member{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);flex-wrap:wrap;padding:var(--space-3) var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-button);background:var(--color-surface)}
+.departments-member-body{min-width:0}
+.departments-member-name{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600;overflow-wrap:anywhere}
+.departments-primary-pill{display:inline-flex;align-items:center;margin-left:var(--space-2);padding:.125rem .5rem;border-radius:9999px;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;background:var(--color-brand);color:var(--color-surface)}
+.departments-secondary-pill{display:inline-flex;align-items:center;margin-left:var(--space-2);padding:.125rem .5rem;border-radius:9999px;font-size:.6875rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase;background:color-mix(in srgb,var(--color-muted) 15%,transparent);color:var(--color-muted)}
+.departments-member-meta{margin-top:var(--space-1);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
+.departments-member-actions{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap}
+.departments-add-form{display:grid;gap:var(--space-3);padding-top:var(--space-4);border-top:1px solid var(--color-border)}
+.departments-add-row{display:flex;align-items:flex-end;gap:var(--space-3);flex-wrap:wrap}
+.departments-add-field{display:grid;gap:var(--space-2);flex:1 1 16rem;min-width:0}
+
+/* Responsive: the single 760px breakpoint. The table becomes a stacked
+   list, each cell labelled by its own data-label. */
+@media(max-width:760px){
+  .departments-page{max-width:none}
+  .departments-controls{align-items:stretch;flex-direction:column;gap:var(--space-3)}
+  .departments-table,.departments-table tbody,.departments-table tr,.departments-table td{display:block;width:100%}
+  .departments-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  .departments-table tbody tr{padding:var(--space-4) 0;border-bottom:1px solid var(--color-border)}
+  .departments-table tbody tr:last-child{border-bottom:0}
+  .departments-table td,.departments-table td:first-child,.departments-table td:last-child{padding:var(--space-2) 0;border-bottom:0}
+  .departments-table td::before{content:attr(data-label);display:block;margin-bottom:.125rem;color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+  .departments-table tbody tr:hover{background:none}
+  .departments-cell-action{white-space:normal}
+  .departments-confirm-actions,.departments-form-actions,.departments-add-row{flex-direction:column;align-items:stretch;gap:var(--space-3)}
+  .departments-button-primary,.departments-button-secondary,.departments-button-danger{width:100%}
+  .departments-member{align-items:flex-start;flex-direction:column;gap:var(--space-3)}
+  .departments-add-field{flex-basis:auto}
+}

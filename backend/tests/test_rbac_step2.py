@@ -61,16 +61,23 @@ EXPECTED_PERMISSIONS = sorted([
     "roles.view",
     "roles.manage",
     "documents.view",
+    "documents.manage",
     "documents.upload",
+    "documents.download",
     "documents.delete",
     "documents.review",
     "documents.approve",
     "documents.reject",
     "collections.view",
     "collections.manage",
+    "processing.view",
+    "processing.manage",
+    "processing.retry",
     "audit_logs.view",
     "settings.view",
     "settings.manage",
+    "departments.view",
+    "departments.manage",
 ])
 
 OWNER_PERMISSIONS = sorted(EXPECTED_PERMISSIONS)
@@ -82,11 +89,13 @@ MEMBER_PERMISSIONS = sorted([
     "documents.view",
     "collections.view",
     "settings.view",
+    "departments.view",
 ])
 VIEWER_PERMISSIONS = sorted([
     "organization.view",
     "documents.view",
     "collections.view",
+    "departments.view",
 ])
 
 SYSTEM_ROLES = ["owner", "admin", "member", "viewer"]
@@ -174,8 +183,27 @@ class RbacStep2Tests(unittest.TestCase):
             .all()
         ]
 
+    def _grant_permissions(
+        self,
+        role: OrganizationRole,
+        permission_names: list[str],
+    ) -> None:
+        for permission_name in permission_names:
+            permission = (
+                self.db.query(Permission)
+                .filter_by(name=permission_name)
+                .one_or_none()
+            )
+            if permission is None:
+                permission = Permission(name=permission_name)
+                self.db.add(permission)
+                self.db.flush()
+            self.db.add(
+                RolePermission(role_id=role.id, permission_id=permission.id)
+            )
+
     def test_expected_17_permissions_exist(self) -> None:
-        self.assertEqual(len(EXPECTED_PERMISSIONS), 17)
+        self.assertEqual(len(EXPECTED_PERMISSIONS), 24)
 
     def test_permission_names_are_globally_unique(self) -> None:
         self.assertEqual(len(set(EXPECTED_PERMISSIONS)), len(EXPECTED_PERMISSIONS))
@@ -455,6 +483,9 @@ class RbacStep2Tests(unittest.TestCase):
             organization_role_id=org_role.id,
         )
         self.db.add(membership)
+        # Organization PATCH is permission-driven, so an owner role with no
+        # mappings would be denied. Give it the same access a seeded owner gets.
+        self._grant_permissions(org_role, OWNER_PERMISSIONS)
         self.db.commit()
         token = create_access_token(user.id)
         self.client.cookies.clear()

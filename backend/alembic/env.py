@@ -1,18 +1,31 @@
-﻿from logging.config import fileConfig
+from logging.config import fileConfig
 
 from alembic import context
 
 from app.db.base import Base
 from app.db.session import database_url, engine
 
+import app.models  # noqa: F401 - ensures all tables registered with Base.metadata
 from app.models import (
+    ChunkEmbedding,
+    Collection,
+    Conversation,
+    Department,
+    DepartmentMembership,
+    Document,
+    DocumentChunk,
+    DocumentReview,
+    DocumentReviewEvent,
+    DocumentVersion,
     EmailVerificationToken,
+    Message,
     Organization,
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationRole,
     PasswordResetToken,
     Permission,
+    ProcessingJob,
     RolePermission,
     User,
 )
@@ -34,8 +47,9 @@ target_metadata = Base.metadata
 def run_migrations_offline() -> None:
     """Run migrations in offline mode."""
 
+    url = config.get_main_option("sqlalchemy.url") or database_url.render_as_string(hide_password=False)
     context.configure(
-        url=database_url.render_as_string(hide_password=False),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -48,14 +62,34 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     """Run migrations in online mode."""
 
-    with engine.connect() as connection:
+    connectable = config.attributes.get("connection", None)
+    if connectable is not None:
         context.configure(
-            connection=connection,
+            connection=connectable,
             target_metadata=target_metadata,
         )
-
         with context.begin_transaction():
             context.run_migrations()
+    else:
+        url_override = config.get_main_option("sqlalchemy.url")
+        if url_override:
+            from sqlalchemy import create_engine
+            target_engine = create_engine(url_override)
+            with target_engine.connect() as connection:
+                context.configure(
+                    connection=connection,
+                    target_metadata=target_metadata,
+                )
+                with context.begin_transaction():
+                    context.run_migrations()
+        else:
+            with engine.connect() as connection:
+                context.configure(
+                    connection=connection,
+                    target_metadata=target_metadata,
+                )
+                with context.begin_transaction():
+                    context.run_migrations()
 
 
 if context.is_offline_mode():

@@ -1,1 +1,86 @@
-﻿:root { --font-sans: 'Plus Jakarta Sans', Manrope, 'Segoe UI', sans-serif; --font-size-page-title: 2rem; --font-size-section-title: 1.375rem; --font-size-card-title: 1rem; --font-size-body: .875rem; --font-size-metadata: .75rem; --line-height-page-title: 1.2; --line-height-body: 1.5; --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-5:1.5rem; --space-6:2rem; --space-7:3rem; --canvas-margin:2rem; --gutter:1.5rem; --sidebar-width:16.25rem; --header-height:4rem; --radius-button:.5rem; --radius-card:.75rem; --shadow-soft:0 10px 24px rgb(23 32 31 / 4%); }
+/* ==========================================================================
+   CleverCrest AI — Core Design Tokens
+   Centralized Design System Specification
+   ========================================================================== */
+
+:root {
+  /* --- Typography Scale -------------------------------------------------- */
+  --font-sans: 'Plus Jakarta Sans', Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Roboto Mono', Menlo, Monaco, Consolas, monospace;
+
+  --font-size-xs: 0.75rem;          /* 12px - metadata, badges, captions */
+  --font-size-sm: 0.8125rem;        /* 13px - compact controls, table cells */
+  --font-size-body: 0.875rem;       /* 14px - standard body, inputs, buttons */
+  --font-size-md: 1rem;             /* 16px - subheadings, prominent body */
+  --font-size-card-title: 1.125rem; /* 18px - card titles */
+  --font-size-section-title: 1.375rem; /* 22px - section titles */
+  --font-size-2xl: 1.625rem;        /* 26px - modal titles, prominent headers */
+  --font-size-page-title: 2rem;     /* 32px - page titles */
+  --font-size-display: 2.5rem;      /* 40px - hero/landing displays */
+  --font-size-metadata: 0.75rem;    /* Backward-compatibility alias */
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.2;
+  --line-height-snug: 1.35;
+  --line-height-body: 1.55;
+  --line-height-relaxed: 1.7;
+  --line-height-page-title: 1.25;
+
+  /* --- Spacing Scale ----------------------------------------------------- */
+  --space-0-5: 0.125rem; /* 2px */
+  --space-1: 0.25rem;    /* 4px */
+  --space-1-5: 0.375rem; /* 6px */
+  --space-2: 0.5rem;     /* 8px */
+  --space-2-5: 0.625rem; /* 10px */
+  --space-3: 0.75rem;    /* 12px */
+  --space-4: 1rem;       /* 16px */
+  --space-5: 1.5rem;     /* 24px */
+  --space-6: 2rem;       /* 32px */
+  --space-7: 3rem;       /* 48px */
+  --space-8: 4rem;       /* 64px */
+
+  /* --- Layout & Structural Dimensions ------------------------------------ */
+  --sidebar-width: 16.25rem;
+  --sidebar-collapsed-width: 5.25rem;
+  --header-height: 4rem;
+  --canvas-margin: 2rem;
+  --gutter: 1.5rem;
+  --max-content-width: 86rem;
+
+  /* --- Corner Radii ------------------------------------------------------ */
+  --radius-xs: 0.25rem;    /* 4px */
+  --radius-sm: 0.375rem;   /* 6px */
+  --radius-button: 0.5rem; /* 8px */
+  --radius-card: 0.75rem;  /* 12px */
+  --radius-lg: 1rem;       /* 16px */
+  --radius-xl: 1.25rem;    /* 20px */
+  --radius-full: 9999px;
+
+  /* --- Elevation & Shadows ----------------------------------------------- */
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.08), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 10px 24px -4px rgba(0, 0, 0, 0.1), 0 4px 12px -2px rgba(0, 0, 0, 0.05);
+  --shadow-xl: 0 20px 32px -8px rgba(0, 0, 0, 0.16), 0 8px 16px -4px rgba(0, 0, 0, 0.08);
+  --shadow-soft: 0 8px 24px rgba(23, 32, 31, 0.06);
+
+  /* --- Motion & Transitions ---------------------------------------------- */
+  --transition-fast: 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-base: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-slow: 280ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* --- Layering & Z-Index Hierarchy -------------------------------------- */
+  --z-base: 1;
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-popover: 30;
+  --z-dropdown: 40;
+  --z-drawer: 50;
+  --z-modal: 60;
+  --z-toast: 100;
+  --z-tooltip: 110;
+}

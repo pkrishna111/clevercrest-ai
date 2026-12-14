@@ -1,1 +1,113 @@
-:root, :root[data-theme='light'] { color-scheme:light; --color-canvas:#f3f1ea; --color-surface:#faf9f5; --color-surface-muted:#eeeeeb; --color-ink:#17201f; --color-text:#1a1c1a; --color-muted:#59615e; --color-brand:#355c4a; --color-brand-strong:#1d4434; --color-brand-soft:#c7e8d0; --color-sage:#789681; --color-clay:#a56f55; --color-border:#d9ddd7; --color-focus:#355c4a; --color-critical:#B9534B; --color-success:#4F765E; } :root[data-theme='dark'] { color-scheme:dark; --color-canvas:#111716; --color-surface:#18201e; --color-surface-muted:#202925; --color-ink:#e8ece7; --color-text:#e8ece7; --color-muted:#9ba7a0; --color-brand:#7fa88e; --color-brand-strong:#a6d0b9; --color-brand-soft:#274e3d; --color-sage:#7fa88e; --color-clay:#b98468; --color-border:#34403b; --color-focus:#a6d0b9; --color-critical:#C86A62; --color-success:#7FA88E; }
+/* ==========================================================================
+   CleverCrest AI — Semantic Theme Tokens
+   Authoritative Darker Muted Light Theme & Refined Charcoal Green Dark Theme
+   ========================================================================== */
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* --- Canvas & Surfaces ------------------------------------------------- */
+  --color-canvas: #D2D2C8;              /* Application canvas */
+  --color-surface: #DCDCD2;             /* Primary cards and surfaces */
+  --color-surface-secondary: #C9CBC0;   /* Secondary surfaces and input backgrounds */
+  --color-surface-muted: #C9CBC0;       /* Secondary surfaces and input backgrounds */
+  --color-surface-elevated: #E2E1D7;    /* Elevated surfaces, modals and drawers */
+  --color-surface-accent: #C5D0C2;      /* Soft brand surface / active navigation */
+
+  /* --- Text & Inks ------------------------------------------------------- */
+  --color-ink: #303831;                 /* Primary text: Headings, high-contrast labels */
+  --color-text: #303831;                /* Primary readable body text */
+  --color-muted: #626B61;               /* Secondary text */
+  --color-subtle: #7B8378;              /* Muted text and placeholders */
+
+  /* --- Brand Identity ---------------------------------------------------- */
+  --color-brand: #596F5B;               /* Primary brand / buttons */
+  --color-brand-strong: #485D4B;        /* Brand hover */
+  --color-brand-secondary: #485D4B;     /* Secondary brand accent */
+  --color-brand-soft: #C5D0C2;          /* Soft brand surface / active navigation */
+  --color-brand-focus: rgba(89, 111, 91, 0.25); /* Restrained focus ring */
+  --color-brand-contrast: #E2E1D7;      /* Warm off-white contrast text on primary brand button */
+
+  /* --- Secondary Accent Tones -------------------------------------------- */
+  --color-sage: #596F5B;                /* Muted sage */
+  --color-clay: #96794F;                /* Warning clay */
+
+  /* --- Borders & Dividers ------------------------------------------------- */
+  --color-border: #BFC3B8;              /* Normal borders */
+  --color-border-subtle: #BFC3B8;       /* Normal borders */
+  --color-border-strong: #AEB5A9;       /* Strong borders and input borders */
+
+  /* --- Semantic Feedback States ------------------------------------------- */
+  --color-success: #5D795F;             /* Success */
+  --color-success-soft: #C5D0C2;
+  --color-success-border: #AEB5A9;
+
+  --color-warning: #96794F;             /* Warning */
+  --color-warning-soft: #EFE8DC;
+  --color-warning-border: #BFC3B8;
+
+  --color-critical: #98635D;            /* Critical / danger */
+  --color-critical-soft: #EAE0DE;
+  --color-critical-border: #AEB5A9;
+
+  --color-info: #596F5B;                /* Info */
+  --color-info-soft: #C5D0C2;
+  --color-info-border: #AEB5A9;
+
+  --color-focus: #596F5B;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* --- Canvas & Surfaces ------------------------------------------------- */
+  --color-canvas: #0E1412;              /* Deep charcoal/green canvas */
+  --color-surface: #17201E;             /* Main card, panel & container surface */
+  --color-surface-secondary: #202925;   /* Secondary surfaces & input backgrounds */
+  --color-surface-muted: #202925;       /* Sunken / secondary surface */
+  --color-surface-elevated: #1D2724;    /* Elevated surface (modals, dropdowns) */
+  --color-surface-accent: #23342D;      /* Subtle green-tinted accent */
+
+  /* --- Text & Inks ------------------------------------------------------- */
+  --color-ink: #E8ECE7;                 /* Primary high-contrast text & headings */
+  --color-text: #E8ECE7;                /* Primary readable body text */
+  --color-muted: #9BA7A0;               /* Secondary supporting text */
+  --color-subtle: #6E7D75;              /* Tertiary labels, placeholders, disabled text */
+
+  /* --- Brand Identity ---------------------------------------------------- */
+  --color-brand: #7FA88E;               /* CleverCrest vibrant green */
+  --color-brand-strong: #A6D0B9;        /* Hover state for dark mode */
+  --color-brand-secondary: #638D73;     /* Secondary brand accent */
+  --color-brand-soft: #23342D;          /* Subtle brand tint */
+  --color-brand-focus: rgba(127, 168, 142, 0.3); /* Focus ring */
+  --color-brand-contrast: #0E1613;      /* High-contrast dark text on light brand green (WCAG AAA) */
+
+  /* --- Secondary Accent Tones -------------------------------------------- */
+  --color-sage: #7FA88E;
+  --color-clay: #B98468;
+
+  /* --- Borders & Dividers ------------------------------------------------- */
+  --color-border: #2C3A34;              /* Standard container border */
+  --color-border-subtle: #222D28;       /* Soft inner dividers & hair lines */
+  --color-border-strong: #3D4E47;       /* Emphasized borders & active outlines */
+
+  /* --- Semantic Feedback States ------------------------------------------- */
+  --color-success: #7FA88E;
+  --color-success-soft: #1B2C23;
+  --color-success-border: #2A4537;
+
+  --color-warning: #B98468;
+  --color-warning-soft: #30241E;
+  --color-warning-border: #4D392E;
+
+  --color-critical: #C86A62;
+  --color-critical-soft: #331F1E;
+  --color-critical-border: #52312E;
+
+  --color-info: #7FA88E;
+  --color-info-soft: #1B2C23;
+  --color-info-border: #2A4537;
+
+  --color-focus: #A6D0B9;
+}

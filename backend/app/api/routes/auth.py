@@ -34,6 +34,10 @@ from app.services.auth_service import (
     reset_password,
     verify_email,
 )
+from app.services.invitation_service import (
+    InvitationEmailMismatchError,
+    InvitationError,
+)
 from app.services.email_service import EmailServiceError, email_service
 
 
@@ -63,11 +67,22 @@ def register(
             first_name=request.first_name,
             last_name=request.last_name,
             organization_name=request.organization_name,
+            invitation_token=request.invitation_token,
         )
 
     except EmailAlreadyRegisteredError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except InvitationEmailMismatchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except InvitationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
@@ -80,6 +95,8 @@ def register(
         f"{settings.frontend_url.rstrip('/')}"
         f"/verify-email?token={verification_token}"
     )
+    if request.invitation_token:
+        verification_url += f"&invitation_token={quote(request.invitation_token, safe='')}"
 
     try:
         email_service.send_verification_email(

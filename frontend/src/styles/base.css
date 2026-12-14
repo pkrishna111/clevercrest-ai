@@ -1,1 +1,78 @@
-﻿* { box-sizing:border-box; } html { min-width:20rem; background:var(--color-canvas); } body { min-width:20rem; min-height:100svh; margin:0; color:var(--color-text); background:var(--color-canvas); font-family:var(--font-sans); font-size:var(--font-size-body); line-height:var(--line-height-body); -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; } button,a { font:inherit; } a { color:inherit; } button { cursor:pointer; } button:focus-visible,a:focus-visible { outline:2px solid var(--color-focus); outline-offset:3px; } h1,h2,p { margin:0; } h1,h2 { color:var(--color-ink); }
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 20rem;
+  background: var(--color-canvas);
+}
+
+body {
+  min-width: 20rem;
+  min-height: 100svh;
+  margin: 0;
+  color: var(--color-text);
+  background: var(--color-canvas);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+a {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1,
+h2 {
+  color: var(--color-ink);
+}
+
+/* Global Baseline Form Controls */
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface-secondary);
+}
+
+select option {
+  background-color: var(--color-surface-elevated);
+  color: var(--color-text);
+}
+
+select option:checked,
+select option:hover {
+  background-color: var(--color-surface-accent);
+  color: var(--color-ink);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-subtle);
+  opacity: 1;
+}

@@ -71,3 +71,9 @@ class OrganizationRole(Base):
     memberships: Mapped[list["OrganizationMembership"]] = relationship(
         back_populates="organization_role",
     )
+
+    invitations: Mapped[list["OrganizationInvitation"]] = relationship(
+        foreign_keys="OrganizationInvitation.organization_role_id",
+        back_populates="organization_role",
+        passive_deletes=True,
+    )
