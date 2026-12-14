@@ -44,6 +44,15 @@ INSUFFICIENT_KNOWLEDGE_MESSAGE = (
     "Based on the available organizational knowledge, I do not have enough information to answer this question."
 )
 
+CANONICAL_GENERAL_DISCLAIMER = (
+    "General answer — this information is not sourced from your organization's uploaded documents."
+)
+
+GENERAL_DISCLAIMER_REGEX = re.compile(
+    r"^\s*[*#_>\s]*general\s+answer\s*(?:—|–|-|:)\s*this\s+information\s+is\s+not\s+sourced\s+from\s+your\s+organization['’]s\s+uploaded\s+documents\.?[*#_>\s]*",
+    re.IGNORECASE,
+)
+
 
 class RAGService:
     """Domain service for permission-aware grounded question answering."""
@@ -197,17 +206,23 @@ class RAGService:
         messages.append({"role": "user", "content": user_prompt})
 
         # 5. Execute LLM generation with failure handling
+        max_output_tokens = getattr(settings, "llm_max_output_tokens", 2048)
         llm_req = LLMGenerationRequest(
             prompt=user_prompt,
             system_prompt=system_prompt,
             messages=messages,
-            max_tokens=1024,
+            max_tokens=max_output_tokens,
             temperature=settings.llm_temperature,
         )
 
         try:
             llm_res = self.llm_provider.generate(llm_req)
             generated_answer = llm_res.content.strip()
+            finish_reason = getattr(llm_res, "finish_reason", "stop")
+            if finish_reason == "length":
+                logger.warning("LLM response reached max output token limit for org %s", organization_id)
+                if not generated_answer.endswith("..."):
+                    generated_answer += "\n\n*(Note: This response reached the maximum output length limit.)*"
         except LLMProviderConfigurationError as exc:
             logger.error("LLM provider misconfigured for org %s: %s", organization_id, exc)
             raise HTTPException(
@@ -240,35 +255,47 @@ class RAGService:
             ) from exc
 
         # 6. Map source citations and determine response mode
-        GENERAL_DISCLAIMER_PREFIX = (
-            "General answer — this information is not sourced from your organization's uploaded documents."
+        is_refusal = (
+            INSUFFICIENT_KNOWLEDGE_MESSAGE.lower() in generated_answer.lower()
+            or generated_answer.strip().startswith(INSUFFICIENT_KNOWLEDGE_MESSAGE)
         )
-
-        is_general_knowledge = generated_answer.startswith(GENERAL_DISCLAIMER_PREFIX)
-        is_refusal = generated_answer.startswith(INSUFFICIENT_KNOWLEDGE_MESSAGE)
+        is_general_knowledge = bool(GENERAL_DISCLAIMER_REGEX.match(generated_answer))
 
         sources: list[RAGSourceCitation] = []
 
-        if is_general_knowledge or is_refusal:
-            response_mode = "general_knowledge" if is_general_knowledge else "insufficient_knowledge"
+        if is_refusal:
+            response_mode = "insufficient_knowledge"
             context_utilized = False
+        elif is_general_knowledge:
+            response_mode = "general_knowledge"
+            context_utilized = False
+            # Normalize disclaimer formatting for clean client presentation
+            match = GENERAL_DISCLAIMER_REGEX.match(generated_answer)
+            if match:
+                remainder = generated_answer[match.end():].lstrip()
+                generated_answer = (
+                    f"{CANONICAL_GENERAL_DISCLAIMER}\n\n{remainder}"
+                    if remainder
+                    else CANONICAL_GENERAL_DISCLAIMER
+                )
         else:
             # Parse explicit bracket citations from the model output, e.g. [1], [2] or [Reference 1]
-            cited_indices = {
-                int(m)
-                for m in re.findall(r"\[(?:Reference\s+)?(\d+)\]", generated_answer)
-            }
+            raw_indices = re.findall(r"\[(?:Reference\s+)?(\d+)\]", generated_answer)
+            valid_indices: list[int] = []
+            seen_indices: set[int] = set()
 
-            # If model explicitly cited specific references, filter utilized_hits to those indices
-            hits_to_attribute: list[Any] = []
-            if cited_indices:
-                for idx, h in enumerate(utilized_hits, start=1):
-                    if idx in cited_indices:
-                        hits_to_attribute.append(h)
+            for m in raw_indices:
+                idx = int(m)
+                # Strictly validate that index is within actual 1-based bounds of supplied context references
+                if 1 <= idx <= len(utilized_hits) and idx not in seen_indices:
+                    valid_indices.append(idx)
+                    seen_indices.add(idx)
 
-            # If no bracket citations found in text, attribute all utilized hits as grounded context
-            if not hits_to_attribute:
-                hits_to_attribute = list(utilized_hits)
+            # Map valid references to their corresponding retrieved chunks
+            hits_to_attribute = [utilized_hits[idx - 1] for idx in valid_indices]
+
+            # CRITICAL: An uncited chunk is NOT an attributed source.
+            # Do NOT fall back to list(utilized_hits) if model omitted citations or provided invalid citations.
 
             seen_keys: set[tuple[uuid.UUID, uuid.UUID, int | None]] = set()
             for h in hits_to_attribute:
@@ -298,15 +325,26 @@ class RAGService:
                     )
                 )
 
-            if GENERAL_DISCLAIMER_PREFIX in generated_answer and sources:
+            # Determine response mode: partial vs grounded vs uncited
+            has_embedded_disclaimer = bool(GENERAL_DISCLAIMER_REGEX.search(generated_answer))
+            has_partial_indicator = bool(
+                re.search(
+                    r"\b(partially|partial\s+answer|partially\s+addressed|general\s+context)\b",
+                    generated_answer,
+                    re.IGNORECASE,
+                )
+            )
+
+            if (has_embedded_disclaimer or has_partial_indicator) and sources:
                 response_mode = "partial"
                 context_utilized = True
             elif sources:
                 response_mode = "grounded"
                 context_utilized = True
             else:
-                response_mode = "insufficient_knowledge"
-                context_utilized = False
+                # Model produced grounded answer from retrieved context but omitted explicit citation markers
+                response_mode = "grounded"
+                context_utilized = True
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
@@ -347,17 +385,23 @@ class RAGService:
                     messages.append({"role": role, "content": content[:1000]})
         messages.append({"role": "user", "content": user_prompt})
 
+        max_output_tokens = getattr(settings, "llm_max_output_tokens", 2048)
         llm_req = LLMGenerationRequest(
             prompt=user_prompt,
             system_prompt=system_prompt,
             messages=messages,
-            max_tokens=1024,
+            max_tokens=max_output_tokens,
             temperature=settings.llm_temperature,
         )
 
         try:
             llm_res = self.llm_provider.generate(llm_req)
             generated_answer = llm_res.content.strip()
+            finish_reason = getattr(llm_res, "finish_reason", "stop")
+            if finish_reason == "length":
+                logger.warning("LLM response reached max output token limit for org %s", organization_id)
+                if not generated_answer.endswith("..."):
+                    generated_answer += "\n\n*(Note: This response reached the maximum output length limit.)*"
         except LLMProviderConfigurationError as exc:
             logger.error("LLM provider misconfigured for org %s: %s", organization_id, exc)
             raise HTTPException(
@@ -389,10 +433,21 @@ class RAGService:
                 detail="Internal error generating AI answer.",
             ) from exc
 
-        disclaimer = "General answer — this information is not sourced from your organization's uploaded documents."
-        is_refusal = generated_answer.startswith(INSUFFICIENT_KNOWLEDGE_MESSAGE)
-        if not is_refusal and not generated_answer.startswith(disclaimer):
-            generated_answer = f"{disclaimer}\n\n{generated_answer}"
+        is_refusal = (
+            INSUFFICIENT_KNOWLEDGE_MESSAGE.lower() in generated_answer.lower()
+            or generated_answer.strip().startswith(INSUFFICIENT_KNOWLEDGE_MESSAGE)
+        )
+        if not is_refusal:
+            match = GENERAL_DISCLAIMER_REGEX.match(generated_answer)
+            if match:
+                remainder = generated_answer[match.end():].lstrip()
+                generated_answer = (
+                    f"{CANONICAL_GENERAL_DISCLAIMER}\n\n{remainder}"
+                    if remainder
+                    else CANONICAL_GENERAL_DISCLAIMER
+                )
+            else:
+                generated_answer = f"{CANONICAL_GENERAL_DISCLAIMER}\n\n{generated_answer}"
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 

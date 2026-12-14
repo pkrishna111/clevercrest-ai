@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { routePaths } from '../../app/router/routes'
-import { useAuth } from '../../app/auth/useAuth'
-import { getCollections } from '../../app/collections/collectionsApi'
 import {
+  ArrowLeft,
   Download,
   Eye,
   Pencil,
@@ -12,7 +10,17 @@ import {
   Archive,
   RotateCcw,
   Send,
+  FileText,
+  Clock,
+  ShieldCheck,
+  FolderKanban,
+  Copy,
+  Check,
+  AlertCircle,
 } from 'lucide-react'
+import { routePaths } from '../../app/router/routes'
+import { useAuth } from '../../app/auth/useAuth'
+import { getCollections } from '../../app/collections/collectionsApi'
 import {
   archiveDocument,
   deleteDocument,
@@ -41,7 +49,20 @@ import {
   type ApprovalHistoryEvent,
   type CurrentReviewDetails,
 } from '../approval-queue/approvalQueueApi'
+import { PageContainer } from '../../components/ui/PageContainer'
 import { StatusChip } from '../../components/ui/StatusChip'
+import { Badge } from '../../components/ui/Badge'
+import { Card } from '../../components/ui/Card'
+import { Button } from '../../components/ui/Button'
+import { Tabs, type TabItem } from '../../components/ui/Tabs'
+import { Modal } from '../../components/ui/Modal'
+import { ConfirmationDialog } from '../../components/ui/ConfirmationDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { DataTable, type ColumnDef } from '../../components/ui/DataTable'
+import { DetailHero } from '../../components/ui/DetailHero'
+import { useToast } from '../../components/ui/useToast'
+
+type DetailTab = 'overview' | 'versions' | 'governance' | 'settings'
 
 type DetailRenderState =
   | { kind: 'loading'; documentId: string }
@@ -90,13 +111,16 @@ export function DocumentDetailPage() {
   const { documentId = '' } = useParams<{ documentId: string }>()
   const navigate = useNavigate()
   const { currentUser } = useAuth()
+  const toast = useToast()
 
   const [state, setState] = useState<DetailRenderState>({
     kind: 'loading',
     documentId,
   })
+  const [activeTab, setActiveTab] = useState<DetailTab>('overview')
+  const [copiedChecksum, setCopiedChecksum] = useState(false)
 
-  // Edit metadata modal/panel state
+  // Edit metadata modal state
   const [editingMetadata, setEditingMetadata] = useState(false)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
@@ -106,33 +130,32 @@ export function DocumentDetailPage() {
   const [editCollectionId, setEditCollectionId] = useState('')
   const [availableCollections, setAvailableCollections] = useState<{ id: string; name: string }[]>([])
   const [metadataSubmitting, setMetadataSubmitting] = useState(false)
-  const [metadataError, setMetadataError] = useState<string | null>(null)
 
-  // Replace content modal/panel state
+  // Replace content modal state
   const [replacingContent, setReplacingContent] = useState(false)
   const [replacementFile, setReplacementFile] = useState<File | null>(null)
   const [replaceSubmitting, setReplaceSubmitting] = useState(false)
   const [replaceError, setReplaceError] = useState<string | null>(null)
 
-  // Archive, Restore & Delete state
+  // Lifecycle & Delete confirmation dialog state
   const [archivingSubmitting, setArchivingSubmitting] = useState(false)
   const [restoringSubmitting, setRestoringSubmitting] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
+  // Version restore dialog state
+  const [restoreVersionTarget, setRestoreVersionTarget] = useState<ApiDocumentVersion | null>(null)
+  const [restoringVersionSubmitting, setRestoringVersionSubmitting] = useState(false)
 
   // Submit for review state
   const [submittingForReview, setSubmittingForReview] = useState(false)
   const [reviewNote, setReviewNote] = useState('')
   const [reviewSubmitting, setReviewSubmitting] = useState(false)
-  const [reviewError, setReviewError] = useState<string | null>(null)
 
   // Version history state
   const [versions, setVersions] = useState<ApiDocumentVersion[]>([])
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [versionsError, setVersionsError] = useState<string | null>(null)
-  const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null)
 
   const loadVersions = useCallback(async (orgId?: string) => {
     setVersionsLoading(true)
@@ -212,7 +235,6 @@ export function DocumentDetailPage() {
         }
       }
 
-      // Load collections for dropdown
       const collectionsRes = await getCollections(orgId || undefined)
       if (collectionsRes.kind === 'success') {
         setAvailableCollections(collectionsRes.collections.map((c) => ({ id: c.id, name: c.name })))
@@ -233,7 +255,6 @@ export function DocumentDetailPage() {
           canDownload,
           orgId: targetOrgId,
         })
-        // Pre-fill edit fields
         setEditName(docResult.document.name)
         setEditDescription(docResult.document.description || '')
         setEditTags((docResult.document.tags || []).join(', '))
@@ -258,13 +279,18 @@ export function DocumentDetailPage() {
     }
   }, [documentId, loadVersions, loadReviewDetails])
 
+  const handleCopyChecksum = (checksum: string) => {
+    void navigator.clipboard.writeText(checksum)
+    setCopiedChecksum(true)
+    toast.success('SHA-256 checksum copied to clipboard.')
+    setTimeout(() => setCopiedChecksum(false), 2000)
+  }
+
   const handleUpdateMetadata = async (e: React.FormEvent) => {
     e.preventDefault()
     if (state.kind !== 'success') return
 
     setMetadataSubmitting(true)
-    setMetadataError(null)
-
     const tagArray = editTags
       .split(',')
       .map((t) => t.trim())
@@ -290,9 +316,10 @@ export function DocumentDetailPage() {
         document: res.document,
       })
       setEditingMetadata(false)
-      setActionSuccess('Document metadata updated successfully.')
+      toast.success('Document metadata updated successfully.')
     } else {
-      setMetadataError(res.kind === 'validation' ? res.message : 'Failed to update metadata.')
+      const err = res.kind === 'validation' ? res.message : 'Failed to update metadata.'
+      toast.error(err)
     }
   }
 
@@ -313,57 +340,41 @@ export function DocumentDetailPage() {
       })
       setReplacingContent(false)
       setReplacementFile(null)
-      setActionSuccess(`Document content replaced. Now at Version ${res.document.current_version_number}.`)
+      toast.success(`Document replaced. Now at Version ${res.document.current_version_number}.`)
       void loadVersions(state.orgId)
       void loadReviewDetails(state.orgId)
     } else {
-      setReplaceError(res.kind === 'validation' ? res.message : 'Failed to replace file content.')
+      const err = res.kind === 'validation' ? res.message : 'Failed to replace file content.'
+      setReplaceError(err)
+      toast.error(err)
     }
   }
 
-  const handleRestoreVersion = async (versionId: string, versionNumber: number) => {
-    if (state.kind !== 'success') return
-    if (isUnderActiveReview) {
-      setActionError(
-        `Cannot restore version while document is in an active review cycle (status: ${state.document.approval_status}). Wait for review completion or reject/withdraw first.`
-      )
-      return
-    }
-    if (
-      !window.confirm(
-        `Restore Version ${versionNumber} as the current version? A new auditable version will be created with this content.`,
-      )
-    ) {
-      return
-    }
+  const handleRestoreVersionConfirm = async () => {
+    if (state.kind !== 'success' || !restoreVersionTarget) return
 
-    setRestoringVersionId(versionId)
-    setActionError(null)
-
-    const res = await restoreDocumentVersion(documentId, versionId, state.orgId)
-    setRestoringVersionId(null)
+    setRestoringVersionSubmitting(true)
+    const res = await restoreDocumentVersion(documentId, restoreVersionTarget.id, state.orgId)
+    setRestoringVersionSubmitting(false)
 
     if (res.kind === 'success') {
       setState({
         ...state,
         document: res.document,
       })
-      setActionSuccess(
-        `Restored to Version ${versionNumber}. Now at Version ${res.document.current_version_number}.`,
-      )
+      toast.success(`Restored to Version ${restoreVersionTarget.version_number}. Now at Version ${res.document.current_version_number}.`)
+      setRestoreVersionTarget(null)
       void loadVersions(state.orgId)
     } else {
-      setActionError('message' in res && res.message ? res.message : 'Failed to restore document version.')
+      const msg = 'message' in res && res.message ? res.message : 'Failed to restore document version.'
+      toast.error(msg)
     }
   }
-
 
   const handleArchive = async () => {
     if (state.kind !== 'success') return
 
     setArchivingSubmitting(true)
-    setActionError(null)
-
     const res = await archiveDocument(documentId, state.orgId)
     setArchivingSubmitting(false)
 
@@ -375,9 +386,9 @@ export function DocumentDetailPage() {
           status: 'archived',
         },
       })
-      setActionSuccess('Document archived successfully.')
+      toast.success('Document archived successfully.')
     } else {
-      setActionError('Failed to archive document.')
+      toast.error('Failed to archive document.')
     }
   }
 
@@ -385,8 +396,6 @@ export function DocumentDetailPage() {
     if (state.kind !== 'success') return
 
     setRestoringSubmitting(true)
-    setActionError(null)
-
     const res = await restoreDocument(documentId, state.orgId)
     setRestoringSubmitting(false)
 
@@ -398,10 +407,10 @@ export function DocumentDetailPage() {
           status: 'active',
         },
       })
-      setActionSuccess('Document restored to active status.')
+      toast.success('Document restored to active status.')
     } else {
       const msg = 'message' in res ? res.message : 'Failed to restore document.'
-      setActionError(msg)
+      toast.error(msg)
     }
   }
 
@@ -409,17 +418,16 @@ export function DocumentDetailPage() {
     if (state.kind !== 'success') return
 
     setDeleteSubmitting(true)
-    setActionError(null)
-
     const res = await deleteDocument(documentId, state.orgId)
     setDeleteSubmitting(false)
 
     if (res.kind === 'success') {
+      toast.success('Document deleted successfully.')
       navigate(routePaths.documents, { replace: true })
     } else {
       const msg = 'message' in res ? res.message : res.kind === 'unauthenticated' ? 'Session expired.' : 'Network error.'
-      setActionError(msg || 'Failed to delete document.')
-      setDeleting(false)
+      toast.error(msg || 'Failed to delete document.')
+      setDeleteConfirmOpen(false)
     }
   }
 
@@ -428,8 +436,6 @@ export function DocumentDetailPage() {
     if (state.kind !== 'success') return
 
     setReviewSubmitting(true)
-    setReviewError(null)
-
     const res = await submitDocumentForReview(
       documentId,
       reviewNote,
@@ -448,883 +454,1132 @@ export function DocumentDetailPage() {
       })
       setSubmittingForReview(false)
       setReviewNote('')
-      setActionSuccess('Document submitted for governance review.')
+      toast.success('Document submitted for governance review.')
       void loadVersions(state.orgId)
       void loadReviewDetails(state.orgId)
     } else {
-      setReviewError(res.message)
+      toast.error(res.message)
     }
   }
 
   const isOwner = Boolean(
-    currentUser && state.kind === 'success' && currentUser.id === state.document.created_by_user_id
+    currentUser && state.kind === 'success' && currentUser.id === state.document.created_by_user_id,
   )
   const canEditMetadata = state.kind === 'success' && (state.canManage || (state.canUpload && isOwner))
   const canReplace = state.kind === 'success' && (state.canManage || (state.canUpload && isOwner))
   const canRestoreVersion = state.kind === 'success' && (state.canManage || (state.canUpload && isOwner))
-  const canDeleteDoc =
-    state.kind === 'success' &&
-    (state.canManage || (state.canDelete && isOwner))
+  const canDeleteDoc = state.kind === 'success' && (state.canManage || (state.canDelete && isOwner))
   const canReviewOrManage = state.kind === 'success' && (state.canReview || state.canManage)
   const isUnderActiveReview =
     state.kind === 'success' &&
     (state.document.approval_status === 'submitted' || state.document.approval_status === 'under_review')
 
+  const isUploader = state.kind === 'success' && Boolean(currentUser?.id && currentUser.id === state.document.created_by_user_id)
+  const canSeeGovernance = state.kind === 'success' && (state.canReview || state.canManage || isUploader)
+  const canSeeSettings = state.kind === 'success' && (state.canManage || isUploader)
+
+  const tabItems: TabItem[] = useMemo(() => {
+    const items: TabItem[] = [
+      { id: 'overview', label: 'Overview & Preview' },
+      { id: 'versions', label: 'Version History', count: versions.length },
+    ]
+    if (canSeeGovernance) {
+      items.push({
+        id: 'governance',
+        label: 'Governance & Review',
+        count: reviewDetails?.approvalHistory?.length || undefined,
+      })
+    }
+    if (canSeeSettings) {
+      items.push({ id: 'settings', label: 'Settings & Lifecycle' })
+    }
+    return items
+  }, [versions.length, reviewDetails?.approvalHistory?.length, canSeeGovernance, canSeeSettings])
+
+  // Derived effective tab respecting permission boundaries without cascading effect renders
+  const effectiveActiveTab: DetailTab =
+    (activeTab === 'governance' && !canSeeGovernance) || (activeTab === 'settings' && !canSeeSettings)
+      ? 'overview'
+      : activeTab
+
+  // Version table columns
+  const versionColumns: ColumnDef<ApiDocumentVersion>[] = [
+    {
+      key: 'version_number',
+      header: 'Version',
+      width: '6.5rem',
+      cell: (v) => (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <Badge tone={v.is_current ? 'brand' : 'neutral'} size="sm">
+            {`v${v.version_number}`}
+          </Badge>
+          {v.is_current && (
+            <Badge variant="outline" size="sm" style={{ borderColor: 'var(--color-brand)', color: 'var(--color-brand-strong)' }}>
+              Current
+            </Badge>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'file_name',
+      header: 'File Name',
+      cell: (v) => <span style={{ fontWeight: 600, color: 'var(--color-ink)' }}>{v.file_name}</span>,
+    },
+    {
+      key: 'approval_status',
+      header: 'Status',
+      cell: (v) => <StatusChip status={v.approval_status ?? 'draft'} />,
+    },
+    {
+      key: 'file_size_bytes',
+      header: 'Size',
+      cell: (v) => formatFileSize(v.file_size_bytes),
+    },
+    {
+      key: 'checksum',
+      header: 'SHA-256 Checksum',
+      cell: (v) => (
+        <code
+          title={v.checksum}
+          style={{
+            fontSize: '0.75rem',
+            padding: '2px 6px',
+            background: 'var(--color-surface-muted)',
+            borderRadius: '4px',
+            fontFamily: 'monospace',
+          }}
+        >
+          {v.checksum.slice(0, 8)}…{v.checksum.slice(-6)}
+        </code>
+      ),
+    },
+    {
+      key: 'created_at',
+      header: 'Date',
+      cell: (v) => formatDateTime(v.created_at),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      cell: (v) => {
+        if (state.kind !== 'success') return null
+        return (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+            {state.canDownload && (
+              <a
+                href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, true)}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Download Version ${v.version_number}`}
+                style={{ textDecoration: 'none' }}
+              >
+                <Button variant="ghost" size="sm" iconLeft={<Download size={14} />}>
+                  Download
+                </Button>
+              </a>
+            )}
+            <a
+              href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, false)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`View Version ${v.version_number}`}
+              style={{ textDecoration: 'none' }}
+            >
+              <Button variant="ghost" size="sm" iconLeft={<Eye size={14} />}>
+                View
+              </Button>
+            </a>
+            {canRestoreVersion && !v.is_current && state.document.status !== 'archived' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isUnderActiveReview}
+                onClick={() => setRestoreVersionTarget(v)}
+                title={
+                  isUnderActiveReview
+                    ? 'Cannot restore version while document is under active review'
+                    : `Restore Version ${v.version_number} as Current`
+                }
+              >
+                Restore
+              </Button>
+            )}
+          </div>
+        )
+      },
+    },
+  ]
+
   return (
-    <section className="documents-page document-detail-page" aria-labelledby="document-detail-title">
-      <nav className="document-detail-back" aria-label="Breadcrumb">
-        <Link to={routePaths.documents}>← All documents</Link>
+    <PageContainer>
+      <nav aria-label="Breadcrumb" style={{ marginBottom: 'var(--space-4)' }}>
+        <Link
+          to={routePaths.documents}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            color: 'var(--color-brand-strong)',
+            fontSize: 'var(--font-size-metadata)',
+            fontWeight: 600,
+            textDecoration: 'none',
+          }}
+        >
+          <ArrowLeft size={16} />
+          <span>All documents</span>
+        </Link>
       </nav>
 
       {state.kind === 'loading' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge asset</p>
-          <h1 id="document-detail-title" className="documents-title">Loading document…</h1>
-          <p className="documents-state" role="status" aria-live="polite">Retrieving document and version details.</p>
-        </>
+        <div style={{ padding: 'var(--space-8) 0', textAlign: 'center' }}>
+          <p style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-body)' }}>
+            Retrieving document and version details…
+          </p>
+        </div>
       )}
 
       {state.kind === 'missing' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge asset</p>
-          <h1 id="document-detail-title" className="documents-title">Document not found</h1>
-          <p className="documents-state" role="alert" aria-live="assertive">
-            This document does not exist in the active organization or has been removed. If this document belongs to another organization, switch your active organization in the top navigation bar.
-          </p>
-        </>
+        <EmptyState
+          title="Document Not Found"
+          description="This document does not exist in the active organization or has been removed. Switch organizations or return to the documents catalog."
+          icon={<FileText size={40} />}
+          action={
+            <Link to={routePaths.documents} style={{ textDecoration: 'none' }}>
+              <Button variant="primary">Return to Documents</Button>
+            </Link>
+          }
+        />
       )}
 
       {state.kind === 'error' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge asset</p>
-          <h1 id="document-detail-title" className="documents-title">Document unavailable</h1>
-          <p className="documents-state documents-state-error" role="alert" aria-live="assertive">
-            {state.message ?? 'This document could not be loaded.'}
-          </p>
-        </>
+        <EmptyState
+          title="Document Unavailable"
+          description={state.message ?? 'This document could not be loaded.'}
+          icon={<AlertCircle size={40} style={{ color: 'var(--color-critical)' }} />}
+          action={
+            <Link to={routePaths.documents} style={{ textDecoration: 'none' }}>
+              <Button variant="secondary">Return to Documents</Button>
+            </Link>
+          }
+        />
       )}
 
       {state.kind === 'success' && (
-        <>
-          <header className="document-detail-header">
-            <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-            <p className="eyebrow">Knowledge asset</p>
-            <div className="document-detail-title-row">
-              <span className="document-detail-type-badge">{state.document.file_type.toUpperCase()}</span>
-              <h1 id="document-detail-title" className="documents-title document-detail-title">
-                {state.document.name}
-              </h1>
-              <StatusChip status={state.document.status} />
-            </div>
+        <div style={{ display: 'grid', gap: 'var(--space-6)' }}>
+          {/* Card-Style Document Detail Header via shared DetailHero */}
+          <DetailHero
+            icon={<FileText size={24} />}
+            title={state.document.name}
+            badges={
+              <>
+                <Badge size="sm" tone="brand" variant="subtle">
+                  {state.document.file_type.toUpperCase()}
+                </Badge>
+                {state.document.status === 'archived' ? (
+                  <StatusChip status="inactive" label="Archived" ariaLabel="Status: Archived" />
+                ) : (
+                  <StatusChip
+                    status={state.document.approval_status ?? 'draft'}
+                  />
+                )}
+                <Badge size="sm" tone="neutral" variant="outline">
+                  v{state.document.current_version_number}
+                </Badge>
+              </>
+            }
+            description={state.document.description || 'No description provided.'}
+            actions={
+              <>
+                {state.canDownload && (
+                  <a
+                    href={getDocumentContentUrl(state.orgId, state.document.id, true)}
+                    download
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Button variant="secondary" iconLeft={<Download size={15} />}>
+                      Download
+                    </Button>
+                  </a>
+                )}
 
-            <p className="documents-subheading">
-              {state.document.description || 'No description provided.'}
-            </p>
-
-            {state.document.tags && state.document.tags.length > 0 && (
-              <div className="collection-detail-tags" aria-label="Document tags">
-                {state.document.tags.map((tag) => (
-                  <span key={tag} className="collection-tag-pill">
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-            )}
-          </header>
-
-          {actionSuccess && (
-            <div className="collections-notice collections-notice-success" role="status">
-              <p className="eyebrow">Success</p>
-              <p>{actionSuccess}</p>
-            </div>
-          )}
-
-          {actionError && (
-            <div className="collections-notice collections-notice-error" role="alert">
-              <p className="eyebrow">Error</p>
-              <p>{actionError}</p>
-            </div>
-          )}
-
-          <dl className="document-detail-summary">
-            <div className="document-detail-stat">
-              <dt>Collection</dt>
-              <dd>
-                <Link
-                  className="documents-collection-link"
-                  to={`${routePaths.collections}/${state.document.collection_id}`}
+                <a
+                  href={getDocumentContentUrl(state.orgId, state.document.id, false)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ textDecoration: 'none' }}
                 >
-                  {state.document.collection_name || 'Shelf'}
-                </Link>
-              </dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Status</dt>
-              <dd style={{ textTransform: 'capitalize' }}>{state.document.status}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Governance</dt>
-              <dd>
-                <StatusChip status={state.document.approval_status ?? 'draft'} />
-              </dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Current Version</dt>
-              <dd>{`Version ${state.document.current_version_number}`}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>File Size</dt>
-              <dd>{formatFileSize(state.document.current_version?.file_size_bytes || 0)}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Language</dt>
-              <dd>{state.document.language ? state.document.language.toUpperCase() : 'None'}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Expiry</dt>
-              <dd>{formatDate(state.document.expiry)}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Uploader</dt>
-              <dd>{state.document.created_by_name || 'Organization'}</dd>
-            </div>
-            <div className="document-detail-stat">
-              <dt>Last Updated</dt>
-              <dd>{formatDate(state.document.updated_at)}</dd>
-            </div>
-          </dl>
+                  <Button variant="secondary" iconLeft={<Eye size={15} />}>
+                    View file
+                  </Button>
+                </a>
 
-          {/* Current Version Detail Card */}
-          {state.document.current_version && (
-            <div className="document-version-card">
-              <div className="document-version-card-head">
-                <span className="eyebrow">Current Version Metadata</span>
-                <span className="document-version-number-pill">
-                  {`v${state.document.current_version.version_number}`}
+                {state.document.status !== 'archived' && (
+                  <>
+                    {(state.document.approval_status === 'draft' ||
+                      state.document.approval_status === 'revision_requested' ||
+                      !state.document.approval_status) && (
+                      <Button
+                        variant="primary"
+                        iconLeft={<Send size={15} />}
+                        onClick={() => {
+                          setSubmittingForReview(true)
+                          setActiveTab('governance')
+                        }}
+                      >
+                        {state.document.approval_status === 'revision_requested'
+                          ? 'Resubmit for review'
+                          : 'Submit for review'}
+                      </Button>
+                    )}
+
+                    {isUnderActiveReview && canReviewOrManage && (
+                      <Link
+                        to={`${routePaths.approvalQueue}/${state.document.id}`}
+                        style={{ textDecoration: 'none' }}
+                      >
+                        <Button variant="primary" iconLeft={<ShieldCheck size={15} />}>
+                          Approval queue →
+                        </Button>
+                      </Link>
+                    )}
+                  </>
+                )}
+              </>
+            }
+          />
+
+          {/* Tags list if present */}
+          {state.document.tags && state.document.tags.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: '-0.5rem' }}>
+              {state.document.tags.map((tag) => (
+                <span
+                  key={tag}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '0.15rem 0.5rem',
+                    borderRadius: '9999px',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    background: 'var(--color-surface-muted)',
+                    color: 'var(--color-muted)',
+                    border: '1px solid var(--color-border)',
+                  }}
+                >
+                  #{tag}
                 </span>
-              </div>
-              <div className="document-version-card-body">
-                <div className="document-version-field">
-                  <span className="document-version-field-label">File Name</span>
-                  <span className="document-version-field-value">{state.document.current_version.file_name}</span>
-                </div>
-                <div className="document-version-field">
-                  <span className="document-version-field-label">MIME Type</span>
-                  <span className="document-version-field-value">{state.document.current_version.mime_type}</span>
-                </div>
-                <div className="document-version-field">
-                  <span className="document-version-field-label">SHA-256 Checksum</span>
-                  <code className="document-version-checksum">{state.document.current_version.checksum}</code>
-                </div>
-                <div className="document-version-field">
-                  <span className="document-version-field-label">Uploaded At</span>
-                  <span className="document-version-field-value">
-                    {formatDateTime(state.document.current_version.created_at)}
-                  </span>
-                </div>
-              </div>
+              ))}
             </div>
           )}
 
-          {/* Prominent Revision Requested Feedback Callout (Visible to Document Owner or Reviewers) */}
+          {/* High-level KPI / Stat Strip */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(10.5rem, 1fr))',
+              gap: 'var(--space-3)',
+            }}
+          >
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                Target Shelf
+              </span>
+              <div style={{ marginTop: 'var(--space-1)' }}>
+                <Link
+                  to={`${routePaths.collections}/${state.document.collection_id}`}
+                  style={{
+                    color: 'var(--color-brand-strong)',
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <FolderKanban size={14} />
+                  <span>{state.document.collection_name || 'Shelf'}</span>
+                </Link>
+              </div>
+            </Card>
+
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                Lifecycle
+              </span>
+              <div style={{ marginTop: 'var(--space-1)' }}>
+                <StatusChip status={state.document.status} />
+              </div>
+            </Card>
+
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                Governance
+              </span>
+              <div style={{ marginTop: 'var(--space-1)' }}>
+                <StatusChip status={state.document.approval_status ?? 'draft'} />
+              </div>
+            </Card>
+
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                Current Version
+              </span>
+              <p style={{ margin: 'var(--space-1) 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                {`Version ${state.document.current_version_number}`}
+              </p>
+            </Card>
+
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                File Size
+              </span>
+              <p style={{ margin: 'var(--space-1) 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                {formatFileSize(state.document.current_version?.file_size_bytes || 0)}
+              </p>
+            </Card>
+
+            <Card variant="default" style={{ padding: 'var(--space-4)' }}>
+              <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', fontWeight: 600 }}>
+                Last Updated
+              </span>
+              <p style={{ margin: 'var(--space-1) 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                {formatDate(state.document.updated_at)}
+              </p>
+            </Card>
+          </div>
+
+          {/* Prominent Revision Requested Notice */}
           {state.document.approval_status === 'revision_requested' && (isOwner || canReviewOrManage) && (
-            <div
-              className="collections-notice"
+            <Card
+              variant="default"
               style={{
-                margin: 'var(--space-5) 0',
+                borderLeft: '4px solid var(--color-warning, #d97706)',
+                background: 'color-mix(in srgb, var(--color-warning, #d97706) 8%, var(--color-surface))',
                 padding: 'var(--space-5)',
-                border: '1px solid color-mix(in srgb, var(--color-clay) 40%, var(--color-border))',
-                borderRadius: 'var(--radius-card)',
-                background: 'color-mix(in srgb, var(--color-clay) 8%, var(--color-surface))',
               }}
-              role="alert"
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                <p className="eyebrow" style={{ color: 'var(--color-clay)', margin: 0 }}>
-                  Revision Requested by Reviewer
-                </p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                  <AlertCircle size={20} style={{ color: 'var(--color-warning, #d97706)' }} />
+                  <span style={{ fontWeight: 700, color: 'var(--color-warning, #d97706)', textTransform: 'uppercase', fontSize: '0.78rem', letterSpacing: '0.06em' }}>
+                    Revision Requested by Governance Reviewer
+                  </span>
+                </div>
                 {reviewDetails?.currentReview?.decidedAt && (
                   <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
                     {formatDateTime(reviewDetails.currentReview.decidedAt)}
                   </span>
                 )}
               </div>
+
               {reviewDetails?.currentReview?.reviewerName && (
                 <p style={{ margin: 'var(--space-2) 0 var(--space-1)', fontWeight: 600, color: 'var(--color-ink)' }}>
                   Reviewer: {reviewDetails.currentReview.reviewerName}
                 </p>
               )}
+
               <div
                 style={{
                   marginTop: 'var(--space-3)',
                   padding: 'var(--space-4)',
-                  background: 'color-mix(in srgb, var(--color-surface) 90%, var(--color-clay))',
-                  borderLeft: '4px solid var(--color-clay)',
+                  background: 'var(--color-surface)',
+                  borderLeft: '3px solid var(--color-warning, #d97706)',
                   borderRadius: 'var(--radius-sm)',
                 }}
               >
-                <p
-                  style={{
-                    fontSize: 'var(--font-size-metadata)',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.06em',
-                    color: 'var(--color-clay)',
-                    margin: '0 0 var(--space-2)',
-                  }}
-                >
-                  Reviewer Decision Notes / Feedback:
+                <p style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-muted)', margin: '0 0 var(--space-2)' }}>
+                  Reviewer Feedback / Decision Notes:
                 </p>
-                <p style={{ margin: 0, color: 'var(--color-ink)', fontSize: '1rem', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+                <p style={{ margin: 0, color: 'var(--color-ink)', fontSize: '0.95rem', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
                   {reviewDetails?.currentReview?.decisionComment ||
                     reviewDetails?.approvalHistory?.find((h) => h.action.toLowerCase().includes('revision'))?.comment ||
-                    'No specific comment was recorded by the reviewer.'}
+                    'No specific comments were recorded by the reviewer.'}
                 </p>
               </div>
+
               {isOwner && (
-                <p style={{ marginTop: 'var(--space-3)', marginBottom: 0, fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
-                  Action required: Address the feedback above using <strong>Replace file</strong> or <strong>Edit metadata</strong>, then click <strong>Resubmit for review</strong>.
-                </p>
+                <div style={{ marginTop: 'var(--space-4)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <Button variant="primary" size="sm" onClick={() => setReplacingContent(true)}>
+                    Replace file
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setEditingMetadata(true)}>
+                    Edit metadata
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSubmittingForReview(true)
+                      setActiveTab('governance')
+                    }}
+                  >
+                    Resubmit for review
+                  </Button>
+                </div>
               )}
+            </Card>
+          )}
+
+          {/* Main Tabbed Interface */}
+          <Tabs
+            tabs={tabItems}
+            activeTab={effectiveActiveTab}
+            onChange={(id) => setActiveTab(id as DetailTab)}
+          />
+
+          {/* Tab 1: Overview & Content */}
+          {effectiveActiveTab === 'overview' && (
+            <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
+              {/* Current Version Technical Specification Card */}
+              {state.document.current_version && (
+                <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-4)', borderBottom: '1px solid var(--color-border)', paddingBottom: 'var(--space-3)' }}>
+                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      Current Version Technical Details
+                    </h3>
+                    <Badge tone="brand">
+                      {`v${state.document.current_version.version_number}`}
+                    </Badge>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(18rem, 1fr))', gap: 'var(--space-4)' }}>
+                    <div>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>File Name</span>
+                      <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)', overflowWrap: 'anywhere' }}>
+                        {state.document.current_version.file_name}
+                      </p>
+                    </div>
+
+                    <div>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>MIME Type</span>
+                      <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                        {state.document.current_version.mime_type}
+                      </p>
+                    </div>
+
+                    <div>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Uploaded Timestamp</span>
+                      <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                        {formatDateTime(state.document.current_version.created_at)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Uploader</span>
+                      <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                        {state.document.created_by_name || 'Organization Member'}
+                      </p>
+                    </div>
+
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>SHA-256 Checksum</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginTop: '4px' }}>
+                        <code
+                          style={{
+                            padding: 'var(--space-2) var(--space-3)',
+                            background: 'var(--color-surface-muted)',
+                            borderRadius: 'var(--radius-button)',
+                            color: 'var(--color-ink)',
+                            fontFamily: 'monospace',
+                            fontSize: '0.84rem',
+                            flex: 1,
+                            overflowWrap: 'anywhere',
+                            border: '1px solid var(--color-border)',
+                          }}
+                        >
+                          {state.document.current_version.checksum}
+                        </code>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          iconLeft={copiedChecksum ? <Check size={14} /> : <Copy size={14} />}
+                          onClick={() => handleCopyChecksum(state.document.current_version!.checksum)}
+                        >
+                          {copiedChecksum ? 'Copied' : 'Copy'}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              )}
+
+              {/* Asset Metadata & Parameters */}
+              <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+                <h3 style={{ margin: '0 0 var(--space-4)', fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                  Governance & Asset Parameters
+                </h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))', gap: 'var(--space-4)' }}>
+                  <div>
+                    <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Language</span>
+                    <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      {state.document.language ? state.document.language.toUpperCase() : 'None (System Default)'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Expiry Date</span>
+                    <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      {formatDate(state.document.expiry)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Created Date</span>
+                    <p style={{ margin: '2px 0 0', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      {formatDate(state.document.created_at)}
+                    </p>
+                  </div>
+
+                  {state.canManage && (
+                    <div>
+                      <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>Tenant Scope</span>
+                      <p style={{ margin: '2px 0 0', fontWeight: 500, fontFamily: 'monospace', fontSize: '0.82rem', color: 'var(--color-muted)' }}>
+                        {state.orgId}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </Card>
             </div>
           )}
 
-          {/* Public / Member status explanation for non-owners without review permission */}
-          {state.document.approval_status === 'revision_requested' && !isOwner && !canReviewOrManage && (
-            <div className="collections-notice" style={{ margin: 'var(--space-4) 0' }}>
-              <p className="eyebrow">Governance Status</p>
-              <p>This document is currently awaiting revisions from its author before governance approval.</p>
+          {/* Tab 2: Version History */}
+          {effectiveActiveTab === 'versions' && (
+            <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600 }}>Version History</h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                    Auditable, immutable history of document uploads. Each version preserves original checksums.
+                  </p>
+                </div>
+                {canReplace && (
+                  <Button variant="secondary" iconLeft={<RefreshCw size={15} />} onClick={() => setReplacingContent(true)}>
+                    Replace with new version
+                  </Button>
+                )}
+              </div>
+
+              {versionsError && (
+                <Card variant="default" style={{ borderLeft: '4px solid var(--color-critical)', padding: 'var(--space-4)' }}>
+                  <p style={{ margin: 0, color: 'var(--color-critical)' }}>{versionsError}</p>
+                </Card>
+              )}
+
+              <DataTable
+                columns={versionColumns}
+                data={versions}
+                keyExtractor={(v) => v.id}
+                isLoading={versionsLoading}
+                emptyTitle="No historical versions"
+                emptyDescription="This document has no recorded versions yet."
+                ariaLabel="Document versions"
+              />
             </div>
           )}
 
-          {/* Action Buttons */}
-          <div className="document-detail-actions">
-            {state.canDownload && (
-              <a
-                className="upload-button-primary document-action-btn"
-                href={getDocumentContentUrl(state.orgId, state.document.id, true)}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-              >
-                <Download size={15} />
-                <span>Download file</span>
-              </a>
-            )}
+          {/* Tab 3: Governance & Review */}
+          {effectiveActiveTab === 'governance' && (
+            <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
+              {/* Submission Form Card (when in draft or revision requested) */}
+              {(submittingForReview || state.document.approval_status === 'draft' || state.document.approval_status === 'revision_requested') && (
+                <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+                  <h3 style={{ margin: '0 0 var(--space-2)', fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                    {state.document.approval_status === 'revision_requested'
+                      ? 'Resubmit Document for Review'
+                      : 'Submit Document to Governance Queue'}
+                  </h3>
+                  <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                    Place this document into the organizational review queue for governance approval.
+                  </p>
 
-            <a
-              className="upload-button-secondary document-action-btn"
-              href={getDocumentContentUrl(state.orgId, state.document.id, false)}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-            >
-              <Eye size={15} />
-              <span>View file</span>
-            </a>
+                  <form onSubmit={handleSubmitReview} style={{ display: 'grid', gap: 'var(--space-3)' }}>
+                    <div>
+                      <label htmlFor="submit-review-note" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, color: 'var(--color-ink)', marginBottom: 'var(--space-1)' }}>
+                        Reviewer submission note / context (optional)
+                      </label>
+                      <textarea
+                        id="submit-review-note"
+                        value={reviewNote}
+                        onChange={(e) => setReviewNote(e.target.value)}
+                        rows={3}
+                        placeholder="Describe what was changed, compliance notes, or reviewer instructions…"
+                        style={{
+                          width: '100%',
+                          padding: 'var(--space-3)',
+                          borderRadius: 'var(--radius-button)',
+                          border: '1px solid var(--color-border)',
+                          background: 'var(--color-surface)',
+                          color: 'var(--color-text)',
+                          fontSize: 'var(--font-size-body)',
+                        }}
+                      />
+                    </div>
 
-            {state.document.status !== 'archived' && (
-              <>
-                {(canReplace || state.canManage) &&
-                  (state.document.approval_status === 'draft' ||
-                    state.document.approval_status === 'revision_requested' ||
-                    !state.document.approval_status) && (
-                    <button
-                      type="button"
-                      className="upload-button-primary"
-                      onClick={() => {
-                        setSubmittingForReview(!submittingForReview)
-                        setEditingMetadata(false)
-                        setReplacingContent(false)
-                        setDeleting(false)
-                      }}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        isLoading={reviewSubmitting}
+                        iconLeft={<Send size={15} />}
+                      >
+                        {reviewSubmitting ? 'Submitting…' : 'Submit for review'}
+                      </Button>
+                      {submittingForReview && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setSubmittingForReview(false)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                  </form>
+                </Card>
+              )}
+
+              {/* Approval History Audit Trail */}
+              <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-4)' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                      Governance Audit History
+                    </h3>
+                    <p style={{ margin: '2px 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                      Immutable record of claims, status changes, and reviewer decisions.
+                    </p>
+                  </div>
+                  <StatusChip status={state.document.approval_status || 'draft'} />
+                </div>
+
+                {reviewLoading && (
+                  <p style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-metadata)' }}>
+                    Loading review history…
+                  </p>
+                )}
+
+                {!reviewLoading && (!reviewDetails || reviewDetails.approvalHistory.length === 0) ? (
+                  <EmptyState
+                    title="No review records"
+                    description={
+                      !isOwner && !canReviewOrManage
+                        ? 'Review history and decision comments are confidential to document authors and reviewers.'
+                        : 'No review records found. This document has not yet completed a governance cycle.'
+                    }
+                    icon={<Clock size={36} />}
+                  />
+                ) : reviewDetails && reviewDetails.approvalHistory.length > 0 ? (
+                  <ol className="approval-history-list" aria-label="Governance review history" style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 'var(--space-3)' }}>
+                    {reviewDetails.approvalHistory.map((event) => (
+                      <li
+                        key={event.id}
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          background: 'var(--color-surface-muted)',
+                          borderRadius: 'var(--radius-button)',
+                          border: '1px solid var(--color-border)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                          <span style={{ fontWeight: 600, color: 'var(--color-ink)', textTransform: 'capitalize' }}>
+                            {event.action}
+                          </span>
+                          <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                            {formatDateTime(event.occurredAt)}
+                          </span>
+                        </div>
+                        <p style={{ margin: 'var(--space-1) 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-text)' }}>
+                          Actor: <strong>{event.actorName}</strong>
+                        </p>
+                        {event.comment && (
+                          <div
+                            style={{
+                              marginTop: 'var(--space-2)',
+                              padding: 'var(--space-2) var(--space-3)',
+                              background: 'var(--color-surface)',
+                              borderLeft: '3px solid var(--color-brand)',
+                              borderRadius: 'var(--radius-sm)',
+                              fontStyle: 'italic',
+                              color: 'var(--color-ink)',
+                              fontSize: 'var(--font-size-metadata)',
+                            }}
+                          >
+                            "{event.comment}"
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+              </Card>
+            </div>
+          )}
+
+          {/* Tab 4: Settings & Lifecycle */}
+          {effectiveActiveTab === 'settings' && (
+            <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
+              {/* Management Controls Card */}
+              <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+                <h3 style={{ margin: '0 0 var(--space-2)', fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                  Document Operations
+                </h3>
+                <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                  Manage asset metadata, replace document binary files, or adjust lifecycle states.
+                </p>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                  {canEditMetadata && (
+                    <Button
+                      variant="secondary"
+                      iconLeft={<Pencil size={15} />}
+                      onClick={() => setEditingMetadata(true)}
                     >
-                      <Send size={15} />
-                      <span>
-                        {submittingForReview
-                          ? 'Cancel submission'
-                          : state.document.approval_status === 'revision_requested'
-                            ? 'Resubmit for review'
-                            : 'Submit for review'}
-                      </span>
-                    </button>
+                      Edit metadata
+                    </Button>
                   )}
 
-                {isUnderActiveReview && canReviewOrManage && (
-                  <Link
-                    className="upload-button-secondary document-action-btn"
-                    to={`${routePaths.approvalQueue}/${state.document.id}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                  >
-                    <span>Approval queue →</span>
-                  </Link>
-                )}
+                  {canReplace && (
+                    <Button
+                      variant="secondary"
+                      iconLeft={<RefreshCw size={15} />}
+                      onClick={() => setReplacingContent(true)}
+                    >
+                      Replace file content
+                    </Button>
+                  )}
 
-                {canEditMetadata && (
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={() => {
-                      setEditingMetadata(!editingMetadata)
-                      setReplacingContent(false)
-                      setSubmittingForReview(false)
-                      setDeleting(false)
-                    }}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                  >
-                    <Pencil size={15} />
-                    <span>{editingMetadata ? 'Cancel edit' : 'Edit metadata'}</span>
-                  </button>
-                )}
+                  {state.canManage && state.document.status !== 'archived' && (
+                    <Button
+                      variant="secondary"
+                      iconLeft={<Archive size={15} />}
+                      isLoading={archivingSubmitting}
+                      onClick={handleArchive}
+                    >
+                      Archive document
+                    </Button>
+                  )}
 
-                {canReplace && (
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={() => {
-                      setReplacingContent(!replacingContent)
-                      setEditingMetadata(false)
-                      setSubmittingForReview(false)
-                      setDeleting(false)
-                    }}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                  >
-                    <RefreshCw size={15} />
-                    <span>{replacingContent ? 'Cancel replace' : 'Replace file'}</span>
-                  </button>
-                )}
+                  {state.canManage && state.document.status === 'archived' && (
+                    <Button
+                      variant="primary"
+                      iconLeft={<RotateCcw size={15} />}
+                      isLoading={restoringSubmitting}
+                      onClick={handleRestore}
+                    >
+                      Restore to active
+                    </Button>
+                  )}
+                </div>
+              </Card>
 
-                {state.canManage && (
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={handleArchive}
-                    disabled={archivingSubmitting}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                  >
-                    <Archive size={15} />
-                    <span>{archivingSubmitting ? 'Archiving…' : 'Archive document'}</span>
-                  </button>
-                )}
-              </>
-            )}
+              {/* Danger Zone */}
+              {canDeleteDoc && (
+                <Card
+                  variant="default"
+                  style={{
+                    padding: 'var(--space-5)',
+                    borderLeft: '4px solid var(--color-critical)',
+                  }}
+                >
+                  <h3 style={{ margin: '0 0 var(--space-2)', fontSize: '1rem', fontWeight: 600, color: 'var(--color-critical)' }}>
+                    Danger Zone
+                  </h3>
+                  <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                    Permanently delete this document and all historical versions. This action is irreversible and immediately purges storage binaries.
+                  </p>
 
-            {state.document.status === 'archived' && state.canManage && (
-              <button
-                type="button"
-                className="upload-button-primary"
-                onClick={handleRestore}
-                disabled={restoringSubmitting}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-              >
-                <RotateCcw size={15} />
-                <span>{restoringSubmitting ? 'Restoring…' : 'Restore document'}</span>
-              </button>
-            )}
-
-            {canDeleteDoc && (
-              <>
-                {!deleting ? (
-                  <button
-                    type="button"
-                    className="upload-button-danger"
+                  <Button
+                    variant="danger"
+                    iconLeft={<Trash2 size={15} />}
                     onClick={() => {
                       if (isUnderActiveReview) {
-                        setActionError('Cannot delete document while it is in an active review cycle (submitted or under review). Complete or withdraw the review first.')
+                        toast.error('Cannot delete document while it is in an active review cycle (submitted or under review). Complete or withdraw the review first.')
                         return
                       }
                       if (
                         (state.document.approval_status === 'approved' || state.document.approval_status === 'published') &&
                         !state.canManage
                       ) {
-                        setActionError('Cannot delete an approved knowledge asset. Deletion of approved documents requires document management permissions.')
+                        toast.error('Cannot delete an approved knowledge asset. Deletion of approved documents requires document management permissions.')
                         return
                       }
-                      setDeleting(true)
-                      setEditingMetadata(false)
-                      setReplacingContent(false)
+                      setDeleteConfirmOpen(true)
                     }}
-                    title={
-                      isUnderActiveReview
-                        ? 'Cannot delete document during active governance review'
-                        : (state.document.approval_status === 'approved' || state.document.approval_status === 'published') && !state.canManage
-                          ? 'Approved documents require document management permissions to delete'
-                          : undefined
-                    }
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
                   >
-                    <Trash2 size={15} />
-                    <span>Delete document</span>
-                  </button>
-                ) : (
-                  <div className="collections-confirm" role="alert" style={{ marginTop: 0 }}>
-                    <p className="eyebrow">Delete Document</p>
-                    <p>
-                      Are you sure you want to permanently delete <strong>{state.document.name}</strong> and all its versions? Storage files will be cleaned up immediately.
-                    </p>
-                    <div className="collections-confirm-actions">
-                      <button
-                        type="button"
-                        className="upload-button-danger"
-                        onClick={handleDelete}
-                        disabled={deleteSubmitting}
-                      >
-                        {deleteSubmitting ? 'Deleting…' : 'Yes, delete'}
-                      </button>
-                      <button
-                        type="button"
-                        className="upload-button-secondary"
-                        onClick={() => setDeleting(false)}
-                        disabled={deleteSubmitting}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Edit Metadata Form Panel */}
-          {editingMetadata && (
-            <div className="collections-panel">
-              <h2 className="upload-dropzone-title">Edit Document Metadata</h2>
-              <p className="upload-hint">Update the descriptive attributes of this document.</p>
-
-              {metadataError && (
-                <div className="upload-form-state-error" role="alert" style={{ marginTop: '1rem' }}>
-                  <p className="eyebrow">Validation error</p>
-                  <p>{metadataError}</p>
-                </div>
+                    Delete document
+                  </Button>
+                </Card>
               )}
-
-              <form className="collections-form" onSubmit={handleUpdateMetadata}>
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="edit-doc-name">
-                    Document Name *
-                  </label>
-                  <input
-                    id="edit-doc-name"
-                    className="collections-input"
-                    type="text"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    required
-                    maxLength={255}
-                  />
-                </div>
-
-                {availableCollections.length > 0 && (
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-doc-collection">
-                      Collection / Shelf
-                    </label>
-                    <select
-                      id="edit-doc-collection"
-                      className="collections-input"
-                      value={editCollectionId}
-                      onChange={(e) => setEditCollectionId(e.target.value)}
-                    >
-                      {availableCollections.map((col) => (
-                        <option key={col.id} value={col.id}>
-                          {col.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="edit-doc-desc">
-                    Description
-                  </label>
-                  <textarea
-                    id="edit-doc-desc"
-                    className="collections-textarea"
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    rows={3}
-                    maxLength={2000}
-                  />
-                </div>
-
-                <div className="collections-form-row">
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-doc-tags">
-                      Tags (comma separated)
-                    </label>
-                    <input
-                      id="edit-doc-tags"
-                      className="collections-input"
-                      type="text"
-                      value={editTags}
-                      onChange={(e) => setEditTags(e.target.value)}
-                      placeholder="policy, legal, draft"
-                    />
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-doc-lang">
-                      Language Code
-                    </label>
-                    <input
-                      id="edit-doc-lang"
-                      className="collections-input"
-                      type="text"
-                      value={editLanguage}
-                      onChange={(e) => setEditLanguage(e.target.value)}
-                      placeholder="en"
-                      maxLength={10}
-                    />
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-doc-expiry">
-                      Expiry Date
-                    </label>
-                    <input
-                      id="edit-doc-expiry"
-                      className="collections-input"
-                      type="date"
-                      value={editExpiry}
-                      onChange={(e) => setEditExpiry(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="collections-form-actions">
-                  <button
-                    type="submit"
-                    className="upload-button-primary"
-                    disabled={metadataSubmitting || !editName.trim()}
-                  >
-                    {metadataSubmitting ? 'Saving…' : 'Save metadata'}
-                  </button>
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={() => setEditingMetadata(false)}
-                    disabled={metadataSubmitting}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
             </div>
           )}
 
-          {/* Replace Content Form Panel */}
-          {replacingContent && (
-            <div className="collections-panel">
-              <h2 className="upload-dropzone-title">Replace Document Content</h2>
-              <p className="upload-hint">
-                Upload a new version of this file. The version counter will increment to Version{' '}
-                {state.document.current_version_number + 1}. Supported formats: {supportedUploadFormatsLabel}.
-              </p>
+          {/* Modal: Edit Metadata */}
+          <Modal
+            isOpen={editingMetadata}
+            onClose={() => setEditingMetadata(false)}
+            title="Edit Document Metadata"
+            subtitle="Update descriptive parameters, tags, or assign to a different collection."
+            size="md"
+          >
+            <form onSubmit={handleUpdateMetadata} style={{ display: 'grid', gap: 'var(--space-4)' }}>
+              <div>
+                <label htmlFor="modal-edit-doc-name" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                  Document Name *
+                </label>
+                <input
+                  id="modal-edit-doc-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  required
+                  maxLength={255}
+                  style={{
+                    width: '100%',
+                    padding: '0 var(--space-3)',
+                    height: '2.5rem',
+                    borderRadius: 'var(--radius-button)',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
+                  }}
+                />
+              </div>
 
-              {replaceError && (
-                <div className="upload-form-state-error" role="alert" style={{ marginTop: '1rem' }}>
-                  <p className="eyebrow">Replacement error</p>
-                  <p>{replaceError}</p>
-                </div>
-              )}
-
-              <form className="collections-form" onSubmit={handleReplaceContent}>
-                <div className="upload-field">
-                  <label className="upload-label" htmlFor="replace-file-input">
-                    Choose new file
+              {availableCollections.length > 0 && (
+                <div>
+                  <label htmlFor="modal-edit-doc-collection" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                    Target Collection
                   </label>
-                  <input
-                    id="replace-file-input"
-                    type="file"
-                    className="collections-input"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] || null
-                      if (f) {
-                        const fmt = resolveUploadFormat(f)
-                        if (!fmt) {
-                          setReplaceError(`Unsupported file format. Accepted: ${supportedUploadFormatsLabel}.`)
-                          setReplacementFile(null)
-                          return
-                        }
-                        setReplaceError(null)
-                        setReplacementFile(f)
-                      }
+                  <select
+                    id="modal-edit-doc-collection"
+                    value={editCollectionId}
+                    onChange={(e) => setEditCollectionId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0 var(--space-3)',
+                      height: '2.5rem',
+                      borderRadius: 'var(--radius-button)',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
                     }}
-                  />
-                  {replacementFile && (
-                    <p className="upload-hint">
-                      Selected: <strong>{replacementFile.name}</strong> ({formatFileSize(replacementFile.size)})
-                    </p>
-                  )}
-                </div>
-
-                <div className="collections-form-actions">
-                  <button
-                    type="submit"
-                    className="upload-button-primary"
-                    disabled={replaceSubmitting || !replacementFile}
                   >
-                    {replaceSubmitting ? 'Uploading new version…' : 'Upload new version'}
-                  </button>
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={() => {
-                      setReplacingContent(false)
-                      setReplacementFile(null)
-                    }}
-                    disabled={replaceSubmitting}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* Submit For Review Form Panel */}
-          {submittingForReview && (
-            <div className="collections-panel">
-              <h2 className="upload-dropzone-title">
-                {state.document.approval_status === 'revision_requested'
-                  ? 'Resubmit Document for Review'
-                  : 'Submit Document for Review'}
-              </h2>
-              <p className="upload-hint">
-                Place this document into the organization governance queue for reviewer evaluation.
-              </p>
-
-              {reviewError && (
-                <div className="upload-form-state-error" role="alert" style={{ marginTop: '1rem' }}>
-                  <p className="eyebrow">Submission error</p>
-                  <p>{reviewError}</p>
-                </div>
-              )}
-
-              <form className="collections-form" onSubmit={handleSubmitReview}>
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="submit-review-note">
-                    Submission note / context (optional)
-                  </label>
-                  <textarea
-                    id="submit-review-note"
-                    className="collections-textarea"
-                    value={reviewNote}
-                    onChange={(e) => setReviewNote(e.target.value)}
-                    rows={3}
-                    placeholder="Describe what was changed, compliance notes, or reviewer instructions…"
-                  />
-                </div>
-
-                <div className="collections-form-actions">
-                  <button
-                    type="submit"
-                    className="upload-button-primary"
-                    disabled={reviewSubmitting}
-                  >
-                    {reviewSubmitting ? 'Submitting…' : 'Submit for review'}
-                  </button>
-                  <button
-                    type="button"
-                    className="upload-button-secondary"
-                    onClick={() => {
-                      setSubmittingForReview(false)
-                      setReviewNote('')
-                    }}
-                    disabled={reviewSubmitting}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* Version History Table / Section */}
-          <section className="document-versions-section" aria-labelledby="versions-heading">
-            <div className="document-versions-header">
-              <div className="document-versions-title-group">
-                <h2 id="versions-heading" className="document-versions-title">Version History</h2>
-                <span className="document-version-count-badge">
-                  {versions.length} {versions.length === 1 ? 'version' : 'versions'}
-                </span>
-              </div>
-              <p className="document-versions-subtitle">
-                Auditable and immutable versions of this knowledge asset. Historical versions preserve original files and checksums.
-              </p>
-            </div>
-
-            {versionsLoading && (
-              <p className="documents-state" role="status" aria-live="polite">
-                Loading version history…
-              </p>
-            )}
-
-            {versionsError && (
-              <div className="collections-notice collections-notice-error" role="alert">
-                <p>{versionsError}</p>
-              </div>
-            )}
-
-            {!versionsLoading && versions.length === 0 && (
-              <div className="documents-empty">
-                <p>No historical versions found.</p>
-              </div>
-            )}
-
-            {!versionsLoading && versions.length > 0 && (
-              <div className="document-versions-table-container">
-                <table className="documents-table document-versions-table">
-                  <thead>
-                    <tr>
-                      <th>Version</th>
-                      <th>File Name</th>
-                      <th>Status</th>
-                      <th>Size</th>
-                      <th>SHA-256 Checksum</th>
-                      <th>Uploaded By</th>
-                      <th>Date</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {versions.map((v) => (
-                      <tr key={v.id} className={v.is_current ? 'document-version-row-current' : undefined}>
-                        <td data-label="Version">
-                          <div className="document-version-num-cell">
-                            <span className="document-version-num-pill">{`v${v.version_number}`}</span>
-                            {v.is_current && (
-                              <span className="document-version-active-badge">Current</span>
-                            )}
-                          </div>
-                        </td>
-                        <td data-label="File Name" className="documents-cell-name">
-                          {v.file_name}
-                        </td>
-                        <td data-label="Status">
-                          <StatusChip status={v.approval_status ?? 'draft'} />
-                        </td>
-                        <td data-label="Size">
-                          {formatFileSize(v.file_size_bytes)}
-                        </td>
-                        <td data-label="SHA-256 Checksum">
-                          <code className="document-version-checksum" title={v.checksum}>
-                            {v.checksum.slice(0, 10)}…{v.checksum.slice(-8)}
-                          </code>
-                        </td>
-                        <td data-label="Uploaded By">
-                          {v.uploader_name || 'Organization Member'}
-                        </td>
-                        <td data-label="Date">
-                          {formatDateTime(v.created_at)}
-                        </td>
-                        <td data-label="Actions">
-                          <div className="document-version-row-actions">
-                            {state.canDownload && (
-                              <a
-                                className="document-version-link-btn"
-                                href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, true)}
-                                download
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={`Download Version ${v.version_number}`}
-                              >
-                                Download
-                              </a>
-                            )}
-                            <a
-                              className="document-version-link-btn"
-                              href={getDocumentVersionContentUrl(state.orgId, state.document.id, v.id, false)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={`View Version ${v.version_number}`}
-                            >
-                              View
-                            </a>
-                            {canRestoreVersion && !v.is_current && state.document.status !== 'archived' && (
-                              <button
-                                type="button"
-                                className="document-version-restore-btn"
-                                onClick={() => handleRestoreVersion(v.id, v.version_number)}
-                                disabled={restoringVersionId === v.id || isUnderActiveReview}
-                                title={
-                                  isUnderActiveReview
-                                    ? 'Cannot restore version while document is under active review'
-                                    : `Restore Version ${v.version_number} as Current`
-                                }
-                              >
-                                {restoringVersionId === v.id ? 'Restoring…' : 'Restore'}
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
+                    {availableCollections.map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.name}
+                      </option>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                  </select>
+                </div>
+              )}
 
-          {/* Governance & Review History Section */}
-          <section className="document-versions-section" aria-labelledby="governance-heading">
-            <div className="document-versions-header">
-              <div className="document-versions-title-group">
-                <h2 id="governance-heading" className="document-versions-title">Governance & Review History</h2>
-                <span className="document-version-count-badge">
-                  <StatusChip status={state.document.approval_status || 'draft'} />
-                </span>
+              <div>
+                <label htmlFor="modal-edit-doc-desc" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                  Description
+                </label>
+                <textarea
+                  id="modal-edit-doc-desc"
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  rows={3}
+                  maxLength={2000}
+                  style={{
+                    width: '100%',
+                    padding: 'var(--space-2) var(--space-3)',
+                    borderRadius: 'var(--radius-button)',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
+                  }}
+                />
               </div>
-              <p className="document-versions-subtitle">
-                Immutable audit trail of submission, claims, and governance decisions for this organizational document.
-              </p>
-            </div>
 
-            {reviewLoading && (
-              <p className="documents-state" role="status" aria-live="polite">
-                Loading review details…
-              </p>
-            )}
+              <div>
+                <label htmlFor="modal-edit-doc-tags" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                  Tags (comma-separated)
+                </label>
+                <input
+                  id="modal-edit-doc-tags"
+                  type="text"
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                  placeholder="finance, policy, legal"
+                  style={{
+                    width: '100%',
+                    padding: '0 var(--space-3)',
+                    height: '2.5rem',
+                    borderRadius: 'var(--radius-button)',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-text)',
+                  }}
+                />
+              </div>
 
-            {!reviewLoading && (!reviewDetails || reviewDetails.approvalHistory.length === 0) ? (
-              <div className="documents-empty">
-                <p>
-                  {!isOwner && !canReviewOrManage
-                    ? 'Review history and decision comments are confidential to document authors and reviewers.'
-                    : 'No review records found. This document is currently in draft status and has not yet been submitted for governance review.'}
-                </p>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
+                <div>
+                  <label htmlFor="modal-edit-doc-lang" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                    Language Code
+                  </label>
+                  <input
+                    id="modal-edit-doc-lang"
+                    type="text"
+                    value={editLanguage}
+                    onChange={(e) => setEditLanguage(e.target.value)}
+                    placeholder="en"
+                    maxLength={10}
+                    style={{
+                      width: '100%',
+                      padding: '0 var(--space-3)',
+                      height: '2.5rem',
+                      borderRadius: 'var(--radius-button)',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="modal-edit-doc-expiry" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                    Expiry Date
+                  </label>
+                  <input
+                    id="modal-edit-doc-expiry"
+                    type="date"
+                    value={editExpiry}
+                    onChange={(e) => setEditExpiry(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0 var(--space-3)',
+                      height: '2.5rem',
+                      borderRadius: 'var(--radius-button)',
+                      border: '1px solid var(--color-border)',
+                      background: 'var(--color-surface)',
+                      color: 'var(--color-text)',
+                    }}
+                  />
+                </div>
               </div>
-            ) : reviewDetails && reviewDetails.approvalHistory.length > 0 ? (
-              <div className="foundation-card" style={{ padding: 'var(--space-5)' }}>
-                <ol className="approval-history-list" aria-label="Governance review history">
-                  {reviewDetails.approvalHistory.map((event) => (
-                    <li key={event.id} className="approval-history-item">
-                      <div className="approval-history-head">
-                        <p className="approval-history-action">
-                          {event.action}
-                        </p>
-                        <p className="approval-history-time">{formatDateTime(event.occurredAt)}</p>
-                      </div>
-                      <p className="approval-history-actor">{event.actorName}</p>
-                      {event.comment && (
-                        <p className="approval-history-comment">{`"${event.comment}"`}</p>
-                      )}
-                    </li>
-                  ))}
-                </ol>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-3)' }}>
+                <Button type="button" variant="secondary" onClick={() => setEditingMetadata(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" isLoading={metadataSubmitting} disabled={!editName.trim()}>
+                  Save metadata
+                </Button>
               </div>
-            ) : null}
-          </section>
-        </>
+            </form>
+          </Modal>
+
+          {/* Modal: Replace Content */}
+          <Modal
+            isOpen={replacingContent}
+            onClose={() => {
+              setReplacingContent(false)
+              setReplacementFile(null)
+            }}
+            title="Replace Document Content"
+            subtitle={`Upload a new file version. Version counter will increment to v${state.document.current_version_number + 1}.`}
+            size="md"
+          >
+            <form onSubmit={handleReplaceContent} style={{ display: 'grid', gap: 'var(--space-4)' }}>
+              <div>
+                <label htmlFor="modal-replace-file-input" style={{ display: 'block', fontSize: 'var(--font-size-metadata)', fontWeight: 600, marginBottom: 'var(--space-1)' }}>
+                  Choose replacement file
+                </label>
+                <input
+                  id="modal-replace-file-input"
+                  type="file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null
+                    if (f) {
+                      const fmt = resolveUploadFormat(f)
+                      if (!fmt) {
+                        setReplaceError(`Unsupported file format. Accepted: ${supportedUploadFormatsLabel}.`)
+                        setReplacementFile(null)
+                        return
+                      }
+                      setReplaceError(null)
+                      setReplacementFile(f)
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: 'var(--space-2)',
+                    borderRadius: 'var(--radius-button)',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                  }}
+                />
+                {replaceError && (
+                  <p style={{ color: 'var(--color-critical)', fontSize: 'var(--font-size-metadata)', marginTop: '4px' }}>
+                    {replaceError}
+                  </p>
+                )}
+                {replacementFile && (
+                  <p style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)', marginTop: '4px' }}>
+                    Selected: <strong>{replacementFile.name}</strong> ({formatFileSize(replacementFile.size)})
+                  </p>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-3)' }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setReplacingContent(false)
+                    setReplacementFile(null)
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  isLoading={replaceSubmitting}
+                  disabled={!replacementFile || Boolean(replaceError)}
+                >
+                  Upload new version
+                </Button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Confirmation: Restore Version */}
+          <ConfirmationDialog
+            isOpen={Boolean(restoreVersionTarget)}
+            onClose={() => setRestoreVersionTarget(null)}
+            onConfirm={handleRestoreVersionConfirm}
+            title="Restore Document Version"
+            message={`Restore Version ${restoreVersionTarget?.version_number} (${restoreVersionTarget?.file_name}) as the current version? A new auditable version will be created with this content.`}
+            confirmLabel="Restore version"
+            variant="primary"
+            isLoading={restoringVersionSubmitting}
+          />
+
+          {/* Confirmation: Delete Document */}
+          <ConfirmationDialog
+            isOpen={deleteConfirmOpen}
+            onClose={() => setDeleteConfirmOpen(false)}
+            onConfirm={handleDelete}
+            title="Delete Document"
+            message={`Are you sure you want to permanently delete "${state.document.name}" and all historical versions? Storage files will be purged immediately.`}
+            confirmLabel="Yes, delete document"
+            variant="danger"
+            isLoading={deleteSubmitting}
+          />
+        </div>
       )}
-    </section>
+    </PageContainer>
   )
 }
 

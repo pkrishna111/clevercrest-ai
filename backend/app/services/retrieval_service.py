@@ -108,6 +108,18 @@ class RetrievalService:
                 detail="User lacks 'documents.view' permission required to search organizational knowledge.",
             )
 
+        from app.services import collection_service
+        accessible_collection_ids = collection_service.get_accessible_collection_ids(db, membership)
+        if not accessible_collection_ids:
+            elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+            return KnowledgeRetrievalResponse(
+                query=request.query,
+                hits=[],
+                total_hits=0,
+                model_name=self.embedding_service.provider.model_name,
+                execution_time_ms=round(elapsed_ms, 2),
+            )
+
         # 2. Scope Validation
         if request.collection_id:
             col = (
@@ -123,6 +135,11 @@ class RetrievalService:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Specified collection not found or inactive within this organization.",
+                )
+            if request.collection_id not in accessible_collection_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User does not have access to the specified collection.",
                 )
 
         if request.document_id:
@@ -150,6 +167,11 @@ class RetrievalService:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Specified document does not belong to the requested collection.",
+                )
+            if doc.collection_id not in accessible_collection_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User does not have access to the collection containing this document.",
                 )
 
         # 3. Query Vectorization
@@ -224,6 +246,10 @@ class RetrievalService:
                 ver_obj = chunk_obj.version
                 col_obj = doc_obj.collection
 
+                target_col_id = col_obj.id if col_obj else doc_obj.collection_id
+                if target_col_id not in accessible_collection_ids:
+                    continue
+
                 # Defense-in-depth: document must have published knowledge and version must be active published version
                 if doc_obj.published_version_id is None and doc_obj.approval_status != ReviewStatus.PUBLISHED.value:
                     continue
@@ -256,6 +282,9 @@ class RetrievalService:
                     col_uuid = uuid.UUID(h.metadata["collection_id"]) if h.metadata.get("collection_id") else uuid.uuid4()
                     chunk_uuid = uuid.UUID(h.metadata.get("chunk_id", str(uuid.uuid4())))
                 except (ValueError, KeyError):
+                    continue
+
+                if col_uuid not in accessible_collection_ids:
                     continue
 
                 formatted_hits.append(

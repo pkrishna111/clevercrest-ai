@@ -622,3 +622,144 @@ class TestRAGService(OrganizationApiTestCase):
         )
         self.assertEqual(res.status_code, 400)
         self.assertIn("does not belong to the requested collection", res.json()["detail"])
+
+    # =========================================================================
+    # 8. Citation Attribution Accuracy & General Knowledge Robustness
+    # =========================================================================
+
+    def test_citation_attribution_valid_multiple_and_duplicates(self) -> None:
+        """Valid bracket citations [1], [2] are mapped to exact chunks; duplicates are deduplicated."""
+        doc1, _ = self._create_published_document_with_index(
+            self.organization,
+            "Document One",
+            ["Chunk A: Standard operational protocols for tier-1 environments."],
+        )
+        doc2, _ = self._create_published_document_with_index(
+            self.organization,
+            "Document Two",
+            ["Chunk B: Disaster recovery failover criteria."],
+        )
+
+        self.llm_provider.default_answer = (
+            "According to standard protocols [1], environments must follow failover criteria [2]. "
+            "Re-checking protocols confirms compliance [1]."
+        )
+
+        self._set_current_user(self.owner_user)
+        res = self.client.post(
+            f"/organizations/{self.organization.id}/rag/query",
+            json={"question": "What are the protocol and failover rules?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["response_mode"], "grounded")
+        self.assertTrue(data["context_utilized"])
+        # Should attribute exactly 2 unique documents, not 3
+        self.assertEqual(len(data["sources"]), 2)
+        source_doc_ids = {s["document_id"] for s in data["sources"]}
+        self.assertIn(str(doc1.id), source_doc_ids)
+        self.assertIn(str(doc2.id), source_doc_ids)
+
+    def test_citation_attribution_invalid_and_out_of_range_indices_ignored(self) -> None:
+        """Invalid indices like [0], [-1], or out-of-range [99] are ignored without fabricating sources."""
+        doc, _ = self._create_published_document_with_index(
+            self.organization,
+            "Single Knowledge Doc",
+            ["Chunk A: Only one chunk exists in this knowledge document."],
+        )
+
+        # Model claims reference [0], [99], and out-of-range [5]
+        self.llm_provider.default_answer = (
+            "According to unknown references [0] and non-existent records [99] and [5], procedures apply."
+        )
+
+        self._set_current_user(self.owner_user)
+        res = self.client.post(
+            f"/organizations/{self.organization.id}/rag/query",
+            json={"question": "What procedures apply?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        # Out-of-range citations ignored; because zero valid citations matched, sources list is empty
+        self.assertEqual(data["sources"], [])
+        self.assertEqual(data["total_sources"], 0)
+        self.assertEqual(data["response_mode"], "grounded")
+        self.assertTrue(data["context_utilized"])
+
+    def test_citation_attribution_missing_markers_never_attaches_all_chunks(self) -> None:
+        """When LLM provides a grounded answer omitting [N] citations, it does NOT falsely attribute all chunks."""
+        self._create_published_document_with_index(
+            self.organization,
+            "Uncited Grounded Doc",
+            ["Chunk text describing policy without explicit citations."],
+        )
+
+        # Model produces answer without bracket citations
+        self.llm_provider.default_answer = "Policy states that all data must be retained for seven full fiscal years."
+
+        self._set_current_user(self.owner_user)
+        res = self.client.post(
+            f"/organizations/{self.organization.id}/rag/query",
+            json={"question": "How long must data be retained?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["response_mode"], "grounded")
+        self.assertTrue(data["context_utilized"])
+        # CRITICAL FIX VERIFICATION: Sources must be empty, not falsely containing all retrieved chunks
+        self.assertEqual(data["sources"], [])
+        self.assertEqual(data["total_sources"], 0)
+
+    def test_general_knowledge_disclaimer_case_and_markdown_tolerant(self) -> None:
+        """General knowledge disclaimer with markdown wrapping and varied capitalization is detected robustly."""
+        self._create_published_document_with_index(
+            self.organization,
+            "Irrelevant Org Doc",
+            ["Completely unrelated internal accounting table."],
+        )
+
+        # Model outputs general knowledge answer with bold and uppercase 'This'
+        self.llm_provider.default_answer = (
+            "**General answer — This information is not sourced from your organization's uploaded documents.**\n\n"
+            "The capital of Australia is Canberra."
+        )
+
+        self._set_current_user(self.owner_user)
+        res = self.client.post(
+            f"/organizations/{self.organization.id}/rag/query",
+            json={"question": "What is the capital of Australia?", "allow_general_knowledge": True},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["response_mode"], "general_knowledge")
+        self.assertFalse(data["context_utilized"])
+        self.assertEqual(data["sources"], [])
+        self.assertEqual(data["total_sources"], 0)
+        # Verify normalized canonical disclaimer
+        self.assertTrue(data["answer"].startswith("General answer — this information is not sourced"))
+
+    def test_partial_document_support_classification(self) -> None:
+        """Partial answers citing documents while disclosing general context are classified as 'partial'."""
+        doc, _ = self._create_published_document_with_index(
+            self.organization,
+            "Security Requirements",
+            ["Organization requires TLS 1.3 for all internal microservices."],
+        )
+
+        self.llm_provider.default_answer = (
+            "Internal microservices require TLS 1.3 [1]. "
+            "However, partial information is missing regarding external VPN configuration, "
+            "which general context suggests typically uses WireGuard or IPsec."
+        )
+
+        self._set_current_user(self.owner_user)
+        res = self.client.post(
+            f"/organizations/{self.organization.id}/rag/query",
+            json={"question": "What are our encryption and VPN standards?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["response_mode"], "partial")
+        self.assertTrue(data["context_utilized"])
+        self.assertEqual(len(data["sources"]), 1)
+        self.assertEqual(data["sources"][0]["document_id"], str(doc.id))

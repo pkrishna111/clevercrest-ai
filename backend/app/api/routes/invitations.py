@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, require_permission
 from app.db.session import get_db
+from app.models.department import Department
 from app.models.organization import Organization
 from app.models.organization_invitation import OrganizationInvitation
 from app.models.organization_membership import OrganizationMembership
@@ -42,6 +43,8 @@ from app.services.invitation_service import (
     AlreadyMemberError,
     DuplicateInvitationError,
     InvitationAlreadyAcceptedError,
+    InvitationDepartmentInactiveError,
+    InvitationDepartmentNotFoundError,
     InvitationEmailDeliveryError,
     InvitationEmailMismatchError,
     InvitationError,
@@ -73,6 +76,12 @@ def _to_invitation_response(
         if inviter is not None:
             inviter_email = inviter.email
 
+    dept_name = None
+    if invitation.department_id is not None:
+        dept = db.get(Department, invitation.department_id)
+        if dept is not None:
+            dept_name = dept.name
+
     return InvitationResponse(
         id=invitation.id,
         organization_id=invitation.organization_id,
@@ -80,6 +89,8 @@ def _to_invitation_response(
         role_id=invitation.organization_role_id,
         role_name=role.name if role is not None else "",
         role_is_system=role.is_system if role is not None else False,
+        department_id=invitation.department_id,
+        department_name=dept_name,
         invited_by_user_id=invitation.invited_by_user_id,
         invited_by_email=inviter_email,
         expires_at=invitation.expires_at,
@@ -97,6 +108,7 @@ def _raise_for_invitation_error(exc: Exception) -> None:
         (
             InvitationRoleNotFoundError,
             InvitationNotFoundError,
+            InvitationDepartmentNotFoundError,
         ),
     ):
         raise HTTPException(
@@ -113,6 +125,12 @@ def _raise_for_invitation_error(exc: Exception) -> None:
     if isinstance(exc, InvitationEmailMismatchError):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    if isinstance(exc, InvitationDepartmentInactiveError):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
 
@@ -185,12 +203,20 @@ def get_invitation_details(
     role_name = role.name if role is not None else ""
     role_is_system = role.is_system if role is not None else False
 
+    dept_name = None
+    if invitation.department_id is not None:
+        dept = db.get(Department, invitation.department_id)
+        if dept is not None:
+            dept_name = dept.name
+
     return InvitationDetailsResponse(
         organization_id=organization.id,
         organization_name=organization.name,
         email=invitation.email,
         role_name=role_name,
         role_is_system=role_is_system,
+        department_id=invitation.department_id,
+        department_name=dept_name,
         expires_at=invitation.expires_at,
     )
 
@@ -219,11 +245,13 @@ def get_my_pending_invitations(
                 role_id=role.id,
                 role_name=role.name,
                 role_is_system=role.is_system,
+                department_id=inv.department_id,
+                department_name=dept_name,
                 invited_by_email=inviter_email,
                 expires_at=inv.expires_at,
                 created_at=inv.created_at,
             )
-            for inv, org, role, inviter_email in items
+            for inv, org, role, inviter_email, dept_name in items
         ]
     )
 
@@ -248,6 +276,12 @@ def accept_invitation_by_id(
         _raise_for_invitation_error(exc)
         raise
 
+    dept_name = None
+    if acceptance.invitation.department_id is not None:
+        dept = db.get(Department, acceptance.invitation.department_id)
+        if dept is not None:
+            dept_name = dept.name
+
     return InvitationAcceptResponse(
         message=(
             f"You joined {acceptance.organization.name} as a "
@@ -258,6 +292,8 @@ def accept_invitation_by_id(
         organization_slug=acceptance.organization.slug,
         role_id=acceptance.role.id,
         role_name=acceptance.role.name,
+        department_id=acceptance.invitation.department_id,
+        department_name=dept_name,
         membership_status=acceptance.membership.status.value,
         joined_at=acceptance.membership.created_at,
         membership_reactivated=acceptance.membership_reactivated,
@@ -296,6 +332,12 @@ def accept_invitation(
         _raise_for_invitation_error(exc)
         raise
 
+    dept_name = None
+    if acceptance.invitation.department_id is not None:
+        dept = db.get(Department, acceptance.invitation.department_id)
+        if dept is not None:
+            dept_name = dept.name
+
     return InvitationAcceptResponse(
         message=(
             f"You joined {acceptance.organization.name} as a "
@@ -306,11 +348,12 @@ def accept_invitation(
         organization_slug=acceptance.organization.slug,
         role_id=acceptance.role.id,
         role_name=acceptance.role.name,
+        department_id=acceptance.invitation.department_id,
+        department_name=dept_name,
         membership_status=acceptance.membership.status.value,
         joined_at=acceptance.membership.created_at,
         membership_reactivated=acceptance.membership_reactivated,
     )
-
 
 
 @router.post(
@@ -337,6 +380,7 @@ def create_invitation(
             actor_membership=current_membership,
             email=payload.email,
             role_id=payload.role_id,
+            department_id=payload.department_id,
             expires_in_days=payload.expires_in_days,
         )
     except InvitationError as exc:
@@ -397,6 +441,7 @@ def revoke_invitation(
             db,
             organization_id=current_membership.organization_id,
             invitation_id=invitation_id,
+            current_user_id=current_membership.user_id,
         )
     except InvitationError as exc:
         _raise_for_invitation_error(exc)

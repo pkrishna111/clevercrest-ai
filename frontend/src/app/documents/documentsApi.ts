@@ -99,7 +99,7 @@ export interface DocumentCollectionRef {
 }
 
 export type GetDocumentsResult =
-  | { kind: 'success'; documents: DocumentListEntry[]; rawDocuments: ApiDocument[] }
+  | { kind: 'success'; documents: DocumentListEntry[]; rawDocuments: ApiDocument[]; total?: number }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden'; status: number; message?: string }
   | { kind: 'error'; status: number; message?: string }
@@ -424,6 +424,7 @@ export async function getDocuments(
  */
 export async function getMySubmissions(
   preferredOrgId?: string,
+  limit?: number,
 ): Promise<GetDocumentsResult> {
   try {
     const orgId = await resolveTenantId(preferredOrgId)
@@ -431,7 +432,8 @@ export async function getMySubmissions(
       return { kind: 'error', status: 404, message: 'No organization found.' }
     }
 
-    const response = await fetch(`${apiBaseUrl}/organizations/${orgId}/documents/submissions/mine`, {
+    const query = limit !== undefined ? `?limit=${limit}` : ''
+    const response = await fetch(`${apiBaseUrl}/organizations/${orgId}/documents/submissions/mine${query}`, {
       method: 'GET',
       credentials: 'include',
       headers: { Accept: 'application/json' },
@@ -444,6 +446,7 @@ export async function getMySubmissions(
         kind: 'success',
         documents: listEntries,
         rawDocuments: data.documents,
+        total: data.total,
       }
     }
 

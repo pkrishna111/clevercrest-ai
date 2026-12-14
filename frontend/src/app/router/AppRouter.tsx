@@ -1,10 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { RequireAuth } from '../auth/RequireAuth'
+import { RequirePermission } from '../auth/RequirePermission'
 import {
-  AccessRequestsPlaceholder,
   AuthenticatedLayout,
   AuthenticatedRootRedirect,
 } from '../../features/application/ApplicationRoute'
+import { AccessRequestsPage } from '../../features/access-requests/AccessRequestsPage'
 import { DashboardPage } from '../../features/dashboard/DashboardPage'
 import { SearchPage } from '../../features/search/SearchPage'
 import { ApprovalQueuePage } from '../../features/approval-queue/ApprovalQueuePage'
@@ -45,23 +46,23 @@ export function AppRouter() {
     <Route path={routePaths.app} element={<RequireAuth><AuthenticatedLayout /></RequireAuth>}>
       <Route index element={<AuthenticatedRootRedirect />} />
       <Route path={routePaths.dashboard.replace(`${routePaths.app}/`, '')} element={<DashboardPage />} />
-      <Route path={routePaths.search.replace(`${routePaths.app}/`, '')} element={<SearchPage />} />
-      <Route path={routePaths.aiAssistant.replace(`${routePaths.app}/`, '')} element={<AIAssistantPage />} />
-      <Route path={routePaths.collections.replace(`${routePaths.app}/`, '')} element={<CollectionsPage />} />
-      <Route path={routePaths.collectionDetail.replace(`${routePaths.app}/`, '')} element={<CollectionDetailsPage />} />
-      <Route path={routePaths.documents.replace(`${routePaths.app}/`, '')} element={<DocumentsPage />} />
-      <Route path={routePaths.documentDetail.replace(`${routePaths.app}/`, '')} element={<DocumentDetailPage />} />
-      <Route path={routePaths.documentUpload.replace(`${routePaths.app}/`, '')} element={<UploadDocumentPage />} />
-      <Route path={routePaths.approvalQueue.replace(`${routePaths.app}/`, '')} element={<ApprovalQueuePage />} />
-      <Route path={routePaths.approvalQueueDetail.replace(`${routePaths.app}/`, '')} element={<ApprovalReviewPage />} />
-      <Route path={routePaths.processingJobs.replace(`${routePaths.app}/`, '')} element={<ProcessingJobsPage />} />
-      <Route path={routePaths.members.replace(`${routePaths.app}/`, '')} element={<MembersPage />} />
-      <Route path={routePaths.departments.replace(`${routePaths.app}/`, '')} element={<DepartmentsPage />} />
-      <Route path={routePaths.rolesPermissions.replace(`${routePaths.app}/`, '')} element={<RolesPermissionsPage />} />
-      <Route path={routePaths.accessRequests.replace(`${routePaths.app}/`, '')} element={<AccessRequestsPlaceholder />} />
+      <Route path={routePaths.search.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.view', 'documents.manage']}><SearchPage /></RequirePermission>} />
+      <Route path={routePaths.aiAssistant.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.view', 'documents.manage']}><AIAssistantPage /></RequirePermission>} />
+      <Route path={routePaths.collections.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['collections.view', 'collections.manage']}><CollectionsPage /></RequirePermission>} />
+      <Route path={routePaths.collectionDetail.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['collections.view', 'collections.manage']}><CollectionDetailsPage /></RequirePermission>} />
+      <Route path={routePaths.documents.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.view', 'documents.manage']}><DocumentsPage /></RequirePermission>} />
+      <Route path={routePaths.documentDetail.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.view', 'documents.manage']}><DocumentDetailPage /></RequirePermission>} />
+      <Route path={routePaths.documentUpload.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.upload', 'documents.manage']}><UploadDocumentPage /></RequirePermission>} />
+      <Route path={routePaths.approvalQueue.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.review', 'documents.approve', 'documents.manage']}><ApprovalQueuePage /></RequirePermission>} />
+      <Route path={routePaths.approvalQueueDetail.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['documents.view', 'documents.upload', 'documents.review', 'documents.approve', 'documents.manage']}><ApprovalReviewPage /></RequirePermission>} />
+      <Route path={routePaths.processingJobs.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['processing.view', 'processing.manage']}><ProcessingJobsPage /></RequirePermission>} />
+      <Route path={routePaths.members.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['members.view', 'members.manage']}><MembersPage /></RequirePermission>} />
+      <Route path={routePaths.departments.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['departments.view', 'departments.manage']}><DepartmentsPage /></RequirePermission>} />
+      <Route path={routePaths.rolesPermissions.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['roles.view', 'roles.manage']}><RolesPermissionsPage /></RequirePermission>} />
+      <Route path={routePaths.accessRequests.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['collections.view', 'documents.view', 'collections.manage', 'organization.manage']}><AccessRequestsPage /></RequirePermission>} />
       <Route path={routePaths.notifications.replace(`${routePaths.app}/`, '')} element={<NotificationsPage />} />
-      <Route path={routePaths.auditLogs.replace(`${routePaths.app}/`, '')} element={<AuditLogsPage />} />
-      <Route path={routePaths.settings.replace(`${routePaths.app}/`, '')} element={<SettingsPage />} />
+      <Route path={routePaths.auditLogs.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['audit_logs.view']}><AuditLogsPage /></RequirePermission>} />
+      <Route path={routePaths.settings.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['settings.view', 'settings.manage', 'organization.view']}><SettingsPage /></RequirePermission>} />
     </Route>
     <Route path="*" element={<Navigate to={routePaths.app} replace />} />
   </Routes>

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 
 from app.core.config import settings
+from app.core.permission_catalogue import SYSTEM_ROLE_PERMISSION_NAMES
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.organization import Organization, OrganizationStatus
@@ -13,6 +14,7 @@ from app.models.organization_membership import (
     OrganizationMembership,
     OrganizationMembershipStatus,
 )
+from app.models.organization_role import OrganizationRole
 from app.models.permission import Permission
 from app.models.role_permission import RolePermission
 from app.models.user import User, UserStatus
@@ -191,6 +193,12 @@ def require_permission(
         )
 
         if granted is None:
+            role = db.get(OrganizationRole, role_id)
+            if role and role.is_system and role.name in SYSTEM_ROLE_PERMISSION_NAMES:
+                if permission_name in SYSTEM_ROLE_PERMISSION_NAMES[role.name]:
+                    granted = role_id
+
+        if granted is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(
@@ -233,6 +241,12 @@ def require_any_permission(
             )
             .limit(1)
         )
+
+        if granted is None:
+            role = db.get(OrganizationRole, role_id)
+            if role and role.is_system and role.name in SYSTEM_ROLE_PERMISSION_NAMES:
+                if any(p in SYSTEM_ROLE_PERMISSION_NAMES[role.name] for p in permission_names):
+                    granted = role_id
 
         if granted is None:
             raise HTTPException(

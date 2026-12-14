@@ -1,17 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { SearchInput } from '../../components/ui/SearchInput'
 import {
   SEARCH_FILTER_OPTIONS,
-  searchDatasetCounts,
   searchFilterLabel,
-  searchLocalResources,
+  searchOrganization,
   type SearchResourceFilter,
+  type SearchResult,
 } from './searchApi'
 import { SearchResults } from './components/SearchResults'
 
-/**
- * Describes the active query and filter in words, so the current search scope
- * is always stated in text rather than implied by the controls alone.
- */
 function describeScope(query: string, filter: SearchResourceFilter): string {
   const hasQuery = query.length > 0
   const hasFilter = filter !== 'all'
@@ -23,21 +20,56 @@ function describeScope(query: string, filter: SearchResourceFilter): string {
 export function SearchPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<SearchResourceFilter>('all')
+  const [results, setResults] = useState<SearchResult[]>([])
+  const [loading, setLoading] = useState(false)
+  const [hasSearched, setHasSearched] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const trimmedQuery = query.trim()
-  const isInitialSearch = trimmedQuery.length === 0 && filter === 'all'
+  const isInitialSearch = trimmedQuery.length === 0 && filter === 'all' && !hasSearched
 
-  const results = useMemo(
-    () => (isInitialSearch ? [] : searchLocalResources(trimmedQuery, filter)),
-    [isInitialSearch, trimmedQuery, filter],
-  )
+  useEffect(() => {
+    let cancelled = false
 
-  const counts = useMemo(() => searchDatasetCounts(), [])
+    const timer = setTimeout(async () => {
+      if (trimmedQuery.length === 0 && filter === 'all') {
+        if (!cancelled) {
+          setResults([])
+          setHasSearched(false)
+          setError(null)
+          setLoading(false)
+        }
+        return
+      }
+
+      setLoading(true)
+      setError(null)
+
+      const res = await searchOrganization(trimmedQuery, filter)
+      if (cancelled) return
+      setLoading(false)
+      setHasSearched(true)
+      if (res.kind === 'success') {
+        setResults(res.results)
+      } else if (res.kind === 'unauthenticated') {
+        setError('Please sign in to search organizational resources.')
+      } else {
+        setError('Unable to perform search. Please check your connection and try again.')
+      }
+    }, 250)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [trimmedQuery, filter])
 
   const resultNoun = results.length === 1 ? 'result' : 'results'
   const summary = isInitialSearch
     ? 'Ready to search'
-    : `${results.length} ${resultNoun} for ${describeScope(trimmedQuery, filter)}`
+    : loading
+      ? 'Searching…'
+      : `${results.length} ${resultNoun} for ${describeScope(trimmedQuery, filter)}`
 
   return (
     <section className="search-page" aria-labelledby="search-title">
@@ -47,8 +79,7 @@ export function SearchPage() {
         <h1 id="search-title" className="search-title">Search</h1>
         <p className="search-subheading">
           Search across the documents, collections, users, and roles in this
-          organization. Matching is case-insensitive and covers the name and
-          descriptive text of each record.
+          organization. Matching is case-insensitive and respects your department and collection access boundaries.
         </p>
       </header>
 
@@ -59,19 +90,18 @@ export function SearchPage() {
       >
         <div className="search-field">
           <label className="search-label" htmlFor="search-query">Search CleverCrest</label>
-          <input
+          <SearchInput
             id="search-query"
-            className="search-input"
-            type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onClear={() => setQuery('')}
             placeholder="Search documents, collections, users, and roles"
             autoComplete="off"
             aria-describedby="search-query-hint"
+            className="search-input-field"
           />
           <p className="search-hint" id="search-query-hint">
-            Results update as you type. Leave this empty to list everything in the
-            chosen resource type.
+            Results update as you type. Choose a resource type to narrow your results.
           </p>
         </div>
 
@@ -95,25 +125,28 @@ export function SearchPage() {
 
       <p className="eyebrow search-summary">{summary}</p>
 
-      {isInitialSearch && (
+      {error && (
+        <div className="search-empty" role="alert">
+          <p className="eyebrow">Search error</p>
+          <p>{error}</p>
+        </div>
+      )}
+
+      {isInitialSearch && !error && (
         <div className="search-initial">
-          <p className="eyebrow">Nothing searched yet</p>
+          <p className="eyebrow">Ready to search</p>
           <p>
-            Enter a name or a phrase to search this organization's documents,
-            collections, users, and roles. Narrow the search with the resource type
-            control when you know what you are looking for.
-          </p>
-          <p className="search-initial-scope">
-            {`${counts.document} documents · ${counts.collection} collections · ${counts.user} users · ${counts.role} roles available to search`}
+            Enter a search term or select a resource type filter to browse authorized
+            documents, collections, users, and roles in your organization.
           </p>
         </div>
       )}
 
-      {!isInitialSearch && results.length > 0 && (
+      {!isInitialSearch && !loading && !error && results.length > 0 && (
         <SearchResults results={results} />
       )}
 
-      {!isInitialSearch && results.length === 0 && (
+      {!isInitialSearch && !loading && !error && results.length === 0 && (
         <div className="search-empty">
           <p className="eyebrow">No matches</p>
           <p>
@@ -123,9 +156,7 @@ export function SearchPage() {
       )}
 
       <p className="search-footnote">
-        Search is running in your browser against a small local sample, not a
-        CleverCrest index. Results are not produced by retrieval or AI, nothing is
-        stored, and the sample does not represent the whole organization.
+        Search results reflect live, authorized resources across your organization.
       </p>
     </section>
   )

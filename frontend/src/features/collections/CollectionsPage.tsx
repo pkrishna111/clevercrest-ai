@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Plus, FolderKanban, RefreshCw } from 'lucide-react'
 import { routePaths } from '../../app/router/routes'
 import {
   getOrganizations,
@@ -18,6 +19,19 @@ import {
   type CollectionUpdateInput,
 } from '../../app/collections/collectionsApi'
 import { CollectionCard } from './components/CollectionCard'
+import { PageContainer } from '../../components/ui/PageContainer'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { Button } from '../../components/ui/Button'
+import { SearchInput } from '../../components/ui/SearchInput'
+import { Modal } from '../../components/ui/Modal'
+import { ConfirmationDialog } from '../../components/ui/ConfirmationDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Badge } from '../../components/ui/Badge'
+import { useToast } from '../../components/ui/useToast'
+import { Alert } from '../../components/ui/Alert'
+import { KnowledgeFilterBar } from '../../components/ui/KnowledgeFilterBar'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { Select } from '../../components/ui/Select'
 
 type CollectionsRenderState =
   | { kind: 'loading' }
@@ -32,10 +46,9 @@ interface LoadedData {
   collections: CollectionSummary[]
   members: Member[]
   departments: Department[]
+  assignedDepartments: Department[]
   canManage: boolean
 }
-
-type Notice = { tone: 'success' | 'error'; text: string }
 
 const NAME_MAX_LENGTH = 255
 const DESCRIPTION_MAX_LENGTH = 2000
@@ -68,15 +81,19 @@ function collectionDetailPath(collectionId: string): string {
 }
 
 export function CollectionsPage() {
+  const toast = useToast()
   const [state, setState] = useState<CollectionsRenderState>({ kind: 'loading' })
   const [data, setData] = useState<LoadedData | null>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
 
-  // Create form
-  const [creating, setCreating] = useState(false)
+  // Filtering & Search state
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all')
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all')
+
+  // Create form modal state
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [createName, setCreateName] = useState('')
   const [createDescription, setCreateDescription] = useState('')
-  const [createOwnerId, setCreateOwnerId] = useState('')
   const [createDepartmentId, setCreateDepartmentId] = useState('')
   const [createTags, setCreateTags] = useState('')
   const [createStatus, setCreateStatus] = useState<'active' | 'archived'>('active')
@@ -84,8 +101,8 @@ export function CollectionsPage() {
   const [creatingSubmitting, setCreatingSubmitting] = useState(false)
   const [createSubmitted, setCreateSubmitted] = useState(false)
 
-  // Edit form
-  const [editing, setEditing] = useState<CollectionSummary | null>(null)
+  // Edit form modal state
+  const [editingCollection, setEditingCollection] = useState<CollectionSummary | null>(null)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
   const [editOwnerId, setEditOwnerId] = useState('')
@@ -96,638 +113,710 @@ export function CollectionsPage() {
   const [editSubmitting, setEditSubmitting] = useState(false)
   const [editSubmitted, setEditSubmitted] = useState(false)
 
-  // Delete confirm
-  const [deleting, setDeleting] = useState<CollectionSummary | null>(null)
+  // Delete confirm dialog state
+  const [deletingCollection, setDeletingCollection] = useState<CollectionSummary | null>(null)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
+
+  const activeMembers = useMemo(() => {
+    if (!data) return []
+    return data.members.filter((m) => m.membership_status === 'active')
+  }, [data])
+
+  const loadData = useCallback(async () => {
+    const orgsRes = await getOrganizations()
+    if (orgsRes.kind !== 'success') {
+      setState({ kind: 'error' })
+      return
+    }
+
+    if (orgsRes.organizations.length === 0) {
+      setState({ kind: 'no_organization' })
+      return
+    }
+
+    const active = resolveActiveOrganization(orgsRes.organizations)
+    if (!active) {
+      setState({ kind: 'not_found' })
+      return
+    }
+
+    const orgId = active.id
+    const [collectionsRes, membersRes, permittedDeptsRes] = await Promise.all([
+      getCollections(orgId),
+      getMembers(orgId),
+      getDepartments(orgId, true),
+    ])
+
+    if (collectionsRes.kind === 'forbidden') {
+      setState({ kind: 'forbidden', message: collectionsRes.message ?? null })
+      return
+    }
+
+    if (collectionsRes.kind !== 'success') {
+      setState({ kind: 'error' })
+      return
+    }
+
+    let canManage = false
+    if (active.role_is_system && (active.role_name === 'owner' || active.role_name === 'admin')) {
+      canManage = true
+    } else if (active.role_id) {
+      const roleRes = await getRole(orgId, active.role_id)
+      if (roleRes.kind === 'success') {
+        canManage = roleRes.role.permissions.some((p) => p.name === 'collections.manage')
+      }
+    }
+
+    const permittedDepartments = permittedDeptsRes.kind === 'success' ? permittedDeptsRes.departments : []
+
+    setData({
+      organization: active,
+      collections: collectionsRes.collections,
+      members: membersRes.kind === 'success' ? membersRes.members : [],
+      departments: permittedDepartments,
+      assignedDepartments: permittedDepartments,
+      canManage,
+    })
+    setState({ kind: 'success' })
+  }, [])
 
   useEffect(() => {
     let cancelled = false
-
     void (async () => {
-      const orgsResult = await getOrganizations()
-      if (cancelled) return
-
-      if (orgsResult.kind === 'unauthenticated') {
-        setState({ kind: 'loading' })
-        return
+      if (!cancelled) {
+        await loadData()
       }
-
-      if (orgsResult.kind !== 'success') {
-        setState({ kind: 'error' })
-        return
-      }
-
-      if (orgsResult.organizations.length === 0) {
-        setState({ kind: 'no_organization' })
-        return
-      }
-
-      const organization = resolveActiveOrganization(orgsResult.organizations)
-      if (!organization) {
-        setState({ kind: 'no_organization' })
-        return
-      }
-      const [roleResult, collectionsResult, membersResult, departmentsResult] =
-        await Promise.all([
-          getRole(organization.id, organization.role_id),
-          getCollections(organization.id),
-          getMembers(organization.id),
-          getDepartments(organization.id),
-        ])
-
-      if (cancelled) return
-
-      if (collectionsResult.kind === 'forbidden') {
-        setState({ kind: 'forbidden', message: collectionsResult.message ?? null })
-        return
-      }
-
-      if (collectionsResult.kind !== 'success') {
-        setState({ kind: 'error' })
-        return
-      }
-
-      const rolePermissions = roleResult.kind === 'success' ? roleResult.role.permissions : null
-      const canManage =
-        rolePermissions !== null
-          ? rolePermissions.some((p) => p.name === 'collections.manage')
-          : organization.role_is_system &&
-            (organization.role_name === 'owner' || organization.role_name === 'admin')
-
-      const members = membersResult.kind === 'success' ? membersResult.members : []
-      const departments = departmentsResult.kind === 'success' ? departmentsResult.departments : []
-
-      setData({
-        organization,
-        collections: collectionsResult.collections,
-        members,
-        departments,
-        canManage,
-      })
-      setState({ kind: 'success' })
     })()
-
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadData])
 
   const refreshCollections = useCallback(async () => {
-    const orgId = data?.organization.id
-    if (!orgId) return
-
-    const collectionsResult = await getCollections(orgId)
-    if (collectionsResult.kind === 'success') {
-      setData((curr) => (curr ? { ...curr, collections: collectionsResult.collections } : curr))
+    if (!data) return
+    const res = await getCollections(data.organization.id)
+    if (res.kind === 'success') {
+      setData((prev) => (prev ? { ...prev, collections: res.collections } : null))
     }
-  }, [data?.organization.id])
+  }, [data])
 
-  const activeMembers = useMemo(() => {
-    return (data?.members ?? []).filter((m) => m.membership_status === 'active')
-  }, [data?.members])
+  // Filtered collections
+  const filteredCollections = useMemo(() => {
+    if (!data) return []
+    return data.collections.filter((col) => {
+      // Search matching
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase()
+        const matchesName = col.name.toLowerCase().includes(query)
+        const matchesDesc = (col.description || '').toLowerCase().includes(query)
+        const matchesTag = (col.tags || []).some((t) => t.toLowerCase().includes(query))
+        const matchesDept = (col.department?.name || '').toLowerCase().includes(query)
+        if (!matchesName && !matchesDesc && !matchesTag && !matchesDept) return false
+      }
 
-  const openCreate = () => {
-    setCreating(true)
-    setEditing(null)
-    setDeleting(null)
+      // Status filter
+      if (statusFilter !== 'all' && col.status !== statusFilter) return false
+
+      // Department filter
+      if (departmentFilter !== 'all') {
+        if (departmentFilter === 'unassigned' && col.department_id !== null) return false
+        if (departmentFilter !== 'unassigned' && col.department_id !== departmentFilter) return false
+      }
+
+      return true
+    })
+  }, [data, searchQuery, statusFilter, departmentFilter])
+
+  // Modal open handlers
+  const openCreateModal = () => {
     setCreateName('')
     setCreateDescription('')
-    setCreateOwnerId(activeMembers[0]?.user_id ?? '')
     setCreateDepartmentId('')
     setCreateTags('')
     setCreateStatus('active')
     setCreateVisibility('internal')
     setCreateSubmitted(false)
-    setNotice(null)
+    setIsCreateModalOpen(true)
   }
 
-  const openEdit = (collection: CollectionSummary) => {
-    setEditing(collection)
-    setCreating(false)
-    setDeleting(null)
-    setEditName(collection.name)
-    setEditDescription(collection.description ?? '')
-    setEditOwnerId(collection.owner_id)
-    setEditDepartmentId(collection.department_id ?? '')
-    setEditTags(collection.tags ? collection.tags.join(', ') : '')
-    setEditStatus(collection.status)
-    setEditVisibility(collection.visibility)
+  const openEditModal = (col: CollectionSummary) => {
+    setEditingCollection(col)
+    setEditName(col.name)
+    setEditDescription(col.description ?? '')
+    setEditOwnerId(col.owner_id ?? '')
+    setEditDepartmentId(col.department_id ?? '')
+    setEditTags(col.tags ? col.tags.join(', ') : '')
+    setEditStatus(col.status)
+    setEditVisibility(col.visibility)
     setEditSubmitted(false)
-    setNotice(null)
   }
 
-  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  // Create submission
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault()
     setCreateSubmitted(true)
-
-    const nameError = validateName(createName)
-    const descError = validateDescription(createDescription)
-    if (nameError || descError) return
+    const nameErr = validateName(createName)
+    const descErr = validateDescription(createDescription)
+    if (nameErr || descErr) return
 
     const orgId = data?.organization.id
     if (!orgId) return
 
     setCreatingSubmitting(true)
-    setNotice(null)
-
-    const payload: CollectionCreateInput = {
-      name: createName.trim(),
-      description: createDescription.trim() || null,
-      owner_id: createOwnerId || undefined,
-      department_id: createDepartmentId || null,
-      tags: parseTags(createTags),
-      status: createStatus,
-      visibility: createVisibility,
-    }
-
     try {
+      const payload: CollectionCreateInput = {
+        name: createName.trim(),
+        description: createDescription.trim() || null,
+        owner_id: null,
+        department_id: createDepartmentId || null,
+        tags: parseTags(createTags),
+        status: createStatus,
+        visibility: createVisibility,
+      }
+
       const result = await createCollection(orgId, payload)
       if (result.kind === 'success') {
-        setNotice({ tone: 'success', text: `Collection '${result.collection.name}' created.` })
-        setCreating(false)
+        toast.success(`Collection "${result.collection.name}" created successfully.`)
+        setIsCreateModalOpen(false)
         await refreshCollections()
       } else {
-        const errorText = 'message' in result && typeof result.message === 'string' ? result.message : 'Failed to create collection.'
-        setNotice({ tone: 'error', text: errorText })
+        const errorText =
+          'message' in result && typeof result.message === 'string'
+            ? result.message
+            : 'Failed to create collection.'
+        toast.error(errorText)
       }
     } finally {
       setCreatingSubmitting(false)
     }
   }
 
-  const handleEdit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!editing) return
+  // Edit submission
+  const handleEdit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!editingCollection) return
     setEditSubmitted(true)
-
-    const nameError = validateName(editName)
-    const descError = validateDescription(editDescription)
-    if (nameError || descError) return
+    const nameErr = validateName(editName)
+    const descErr = validateDescription(editDescription)
+    if (nameErr || descErr) return
 
     const orgId = data?.organization.id
     if (!orgId) return
 
     setEditSubmitting(true)
-    setNotice(null)
-
-    const payload: CollectionUpdateInput = {
-      name: editName.trim(),
-      description: editDescription.trim() || null,
-      owner_id: editOwnerId || undefined,
-      department_id: editDepartmentId ? editDepartmentId : null,
-      tags: parseTags(editTags),
-      status: editStatus,
-      visibility: editVisibility,
-    }
-
     try {
-      const result = await updateCollection(orgId, editing.id, payload)
+      const payload: CollectionUpdateInput = {
+        name: editName.trim(),
+        description: editDescription.trim() || null,
+        owner_id: editOwnerId || null,
+        department_id: editDepartmentId || null,
+        tags: parseTags(editTags),
+        status: editStatus,
+        visibility: editVisibility,
+      }
+
+      const result = await updateCollection(orgId, editingCollection.id, payload)
       if (result.kind === 'success') {
-        setNotice({ tone: 'success', text: `Collection '${result.collection.name}' updated.` })
-        setEditing(null)
+        toast.success(`Collection "${result.collection.name}" updated successfully.`)
+        setEditingCollection(null)
         await refreshCollections()
       } else {
-        const errorText = 'message' in result && typeof result.message === 'string' ? result.message : 'Failed to update collection.'
-        setNotice({ tone: 'error', text: errorText })
+        const errorText =
+          'message' in result && typeof result.message === 'string'
+            ? result.message
+            : 'Failed to update collection.'
+        toast.error(errorText)
       }
     } finally {
       setEditSubmitting(false)
     }
   }
 
-  const handleDelete = async () => {
-    if (!deleting) return
+  // Delete submission
+  const handleDeleteConfirm = async () => {
+    if (!deletingCollection) return
     const orgId = data?.organization.id
     if (!orgId) return
 
     setDeleteSubmitting(true)
-    setNotice(null)
-
     try {
-      const result = await deleteCollection(orgId, deleting.id)
+      const result = await deleteCollection(orgId, deletingCollection.id)
       if (result.kind === 'success') {
-        setNotice({ tone: 'success', text: `Collection '${deleting.name}' deleted.` })
-        setDeleting(null)
+        toast.success(`Collection "${deletingCollection.name}" deleted successfully.`)
+        setDeletingCollection(null)
         await refreshCollections()
       } else {
-        const errorText = 'message' in result && typeof result.message === 'string' ? result.message : 'Failed to delete collection.'
-        setNotice({ tone: 'error', text: errorText })
+        const errorText =
+          'message' in result && typeof result.message === 'string'
+            ? result.message
+            : 'Failed to delete collection.'
+        toast.error(errorText)
       }
     } finally {
       setDeleteSubmitting(false)
     }
   }
 
+  // Render fallbacks
+  if (state.kind === 'loading') {
+    return (
+      <PageContainer>
+        <PageHeader
+          title="Collections"
+          description="Loading organizational knowledge shelves…"
+        />
+        <div className="collections-loading-grid">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className="cc-collection-skeleton" />
+          ))}
+        </div>
+      </PageContainer>
+    )
+  }
+
+  if (state.kind === 'forbidden') {
+    return (
+      <PageContainer>
+        <PageHeader title="Collections" description="Access Restricted" />
+        <Alert
+          tone="error"
+          title="Not Permitted"
+        >
+          {state.message ?? 'Your current organization role does not grant permission to view collections (collections.view required).'}
+        </Alert>
+      </PageContainer>
+    )
+  }
+
+  if (state.kind === 'no_organization' || state.kind === 'not_found' || state.kind === 'error') {
+    return (
+      <PageContainer>
+        <PageHeader title="Collections" description="Workspace unavailable" />
+        <EmptyState
+          icon={<FolderKanban size={32} />}
+          title="Collections Unavailable"
+          description="Could not load collections for the active organization. Please refresh or verify your connection."
+          action={
+            <Button variant="outline" iconLeft={<RefreshCw size={15} />} onClick={() => void loadData()}>
+              Retry
+            </Button>
+          }
+        />
+      </PageContainer>
+    )
+  }
+
+  const totalDocuments = data?.collections.reduce((sum, c) => sum + c.documentCount, 0) ?? 0
+
   return (
-    <section className="collections-page" aria-labelledby="collections-title">
-      <header className="collections-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">Knowledge</p>
-        <h1 id="collections-title" className="collections-title">Collections</h1>
-        <p className="collections-subheading">
-          Collections are controlled knowledge shelves. Each one groups approved
-          organizational knowledge into a single editorial area, so people can
-          understand what is available, how current it is, and how much of it has
-          been cleared.
-        </p>
-      </header>
+    <PageContainer className="collections-workspace">
+      {/* Redesigned Compact Header */}
+      <PageHeader
+        title="Collections"
+        description="Controlled knowledge shelves grouping cleared organizational documents into curated editorial domains."
+        contextPill={<Badge tone="brand" size="md">{data?.collections.length ?? 0} shelves</Badge>}
+        actions={
+          data?.canManage && (
+            <Button
+              variant="primary"
+              iconLeft={<Plus size={16} />}
+              onClick={openCreateModal}
+            >
+              New Collection
+            </Button>
+          )
+        }
+      />
 
-      {state.kind === 'loading' && (
-        <p className="collections-state" role="status" aria-live="polite">
-          Loading collections…
-        </p>
-      )}
+      {/* Standardized KnowledgeFilterBar: Search, Status, Department Filter & Counters */}
+      <KnowledgeFilterBar
+        search={
+          <SearchInput
+            placeholder="Search shelves by name, tag, or steward…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery('')}
+            aria-label="Search collections"
+          />
+        }
+        statusFilter={
+          <SegmentedControl<'all' | 'active' | 'archived'>
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'active', label: 'Active' },
+              { value: 'archived', label: 'Archived' },
+            ]}
+            ariaLabel="Filter collections by status"
+          />
+        }
+        filter={
+          data && data.departments.length > 0 ? (
+            <Select
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              aria-label="Filter by department"
+              options={[
+                { value: 'all', label: 'All Departments' },
+                { value: 'unassigned', label: 'Organization-wide (General)' },
+                ...data.departments.map((dept) => ({ value: dept.id, label: dept.name })),
+              ]}
+            />
+          ) : undefined
+        }
+        actions={
+          (searchQuery || statusFilter !== 'all' || departmentFilter !== 'all') ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearchQuery('')
+                setStatusFilter('all')
+                setDepartmentFilter('all')
+              }}
+            >
+              Clear filters
+            </Button>
+          ) : undefined
+        }
+        count={
+          <span className="collections-count-stat">
+            Showing <strong>{filteredCollections.length}</strong> of <strong>{data?.collections.length}</strong> shelves
+            <span className="collections-dot-sep">·</span>
+            <strong>{totalDocuments}</strong> total documents
+          </span>
+        }
+      />
 
-      {state.kind === 'forbidden' && (
-        <div className="collections-state collections-state-error" role="alert" aria-live="assertive">
-          <p className="eyebrow">Not permitted</p>
-          <p>
-            {state.message ??
-              'Your membership does not carry the collections.view permission, so collections are not available to you.'}
-          </p>
+      {/* Collections Grid Layout */}
+      {filteredCollections.length === 0 ? (
+        <EmptyState
+          icon={<FolderKanban size={36} />}
+          title={searchQuery ? 'No matching collections found' : 'No collections yet'}
+          description={
+            searchQuery
+              ? `No collections match "${searchQuery}". Try adjusting your search query or status filter.`
+              : 'Create your first organizational knowledge shelf to start cataloging verified documents.'
+          }
+          action={
+            data?.canManage && !searchQuery ? (
+              <Button variant="primary" iconLeft={<Plus size={16} />} onClick={openCreateModal}>
+                Create first collection
+              </Button>
+            ) : searchQuery ? (
+              <Button variant="outline" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setDepartmentFilter('all') }}>
+                Clear filters
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="collections-card-grid">
+          {filteredCollections.map((col, index) => (
+            <CollectionCard
+              key={col.id}
+              collection={col}
+              cardIndex={String(index + 1).padStart(2, '0')}
+              detailPath={collectionDetailPath(col.id)}
+              canManage={data?.canManage}
+              onEdit={openEditModal}
+              onDelete={setDeletingCollection}
+            />
+          ))}
         </div>
       )}
 
-      {state.kind === 'no_organization' && (
-        <div className="collections-state collections-state-error" role="alert">
-          <p className="eyebrow">No organization</p>
-          <p>Your account is not an active member of any organization, so there are no collections to show.</p>
-        </div>
-      )}
-
-      {state.kind === 'error' && (
-        <div className="collections-state collections-state-error" role="alert" aria-live="assertive">
-          <p className="eyebrow">Unavailable</p>
-          <p>Collections could not be loaded. Return shortly or sign out if the issue continues.</p>
-        </div>
-      )}
-
-      {state.kind === 'success' && data && (
-        <>
-          <div className="collections-controls">
-            <p className="eyebrow collections-summary">
-              {`${data.collections.length} shelves · ${data.collections.reduce(
-                (total, c) => total + c.documentCount,
-                0,
-              )} documents`}
-            </p>
-
-            {data.canManage && (
-              <button
-                type="button"
-                className="collections-button-primary"
-                onClick={openCreate}
-              >
-                + New collection
-              </button>
+      {/* Create Collection Modal */}
+      <Modal
+        isOpen={isCreateModalOpen}
+        onClose={() => !creatingSubmitting && setIsCreateModalOpen(false)}
+        title="Create New Knowledge Shelf"
+        subtitle="Organize documents into a dedicated collection with designated stewards and departmental affiliation."
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setIsCreateModalOpen(false)}
+              disabled={creatingSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="create-collection-form"
+              isLoading={creatingSubmitting}
+            >
+              Create Collection
+            </Button>
+          </>
+        }
+      >
+        <form id="create-collection-form" onSubmit={handleCreate} className="cc-modal-form" noValidate>
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="create-col-name">
+              Collection Name <span className="cc-required">*</span>
+            </label>
+            <input
+              id="create-col-name"
+              type="text"
+              className={`cc-input ${createSubmitted && validateName(createName) ? 'has-error' : ''}`}
+              value={createName}
+              onChange={(e) => setCreateName(e.target.value)}
+              placeholder="e.g. Engineering Architecture & Standards"
+              maxLength={NAME_MAX_LENGTH}
+              required
+              autoFocus
+            />
+            {createSubmitted && validateName(createName) && (
+              <p className="cc-field-error" role="alert">{validateName(createName)}</p>
             )}
           </div>
 
-          {notice && (
-            <div
-              className={`collections-notice collections-notice-${notice.tone}`}
-              role={notice.tone === 'error' ? 'alert' : 'status'}
-              aria-live={notice.tone === 'error' ? 'assertive' : 'polite'}
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="create-col-desc">
+              Description
+            </label>
+            <textarea
+              id="create-col-desc"
+              className={`cc-textarea ${createSubmitted && validateDescription(createDescription) ? 'has-error' : ''}`}
+              value={createDescription}
+              onChange={(e) => setCreateDescription(e.target.value)}
+              placeholder="Provide context on what knowledge belongs in this collection…"
+              rows={3}
+              maxLength={DESCRIPTION_MAX_LENGTH}
+            />
+            {createSubmitted && validateDescription(createDescription) && (
+              <p className="cc-field-error" role="alert">{validateDescription(createDescription)}</p>
+            )}
+          </div>
+
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="create-col-dept">
+              Affiliated Department
+            </label>
+            <select
+              id="create-col-dept"
+              className="cc-select"
+              value={createDepartmentId}
+              onChange={(e) => setCreateDepartmentId(e.target.value)}
             >
-              <p className="eyebrow">{notice.tone === 'error' ? 'Not applied' : 'Success'}</p>
-              <p>{notice.text}</p>
-            </div>
-          )}
-
-          {/* Create Form Panel */}
-          {creating && (
-            <section className="collections-panel" aria-labelledby="create-collection-title">
-              <p className="eyebrow">New shelf</p>
-              <h2 id="create-collection-title" className="collections-title" style={{ fontSize: '1.5rem', marginTop: '0.25rem' }}>
-                Create a collection
-              </h2>
-              <p className="collections-hint">
-                Organize organizational knowledge by shelf. Presence in a collection does not grant document access.
-              </p>
-
-              <form className="collections-form" onSubmit={handleCreate} noValidate>
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="create-name">Name *</label>
-                  <input
-                    id="create-name"
-                    type="text"
-                    className="collections-input"
-                    value={createName}
-                    onChange={(e) => setCreateName(e.target.value)}
-                    placeholder="e.g. Engineering Handbook"
-                    maxLength={NAME_MAX_LENGTH}
-                    required
-                  />
-                  {createSubmitted && validateName(createName) && (
-                    <p className="collections-field-error">{validateName(createName)}</p>
-                  )}
-                </div>
-
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="create-description">Description</label>
-                  <textarea
-                    id="create-description"
-                    className="collections-textarea"
-                    value={createDescription}
-                    onChange={(e) => setCreateDescription(e.target.value)}
-                    placeholder="Describe the editorial scope of this shelf..."
-                    maxLength={DESCRIPTION_MAX_LENGTH}
-                  />
-                  {createSubmitted && validateDescription(createDescription) && (
-                    <p className="collections-field-error">{validateDescription(createDescription)}</p>
-                  )}
-                </div>
-
-                <div className="collections-form-row">
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="create-owner">Owner / Steward</label>
-                    <select
-                      id="create-owner"
-                      className="collections-select"
-                      value={createOwnerId}
-                      onChange={(e) => setCreateOwnerId(e.target.value)}
-                    >
-                      {activeMembers.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {memberDisplayName(m)} ({m.email})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="create-dept">Department</label>
-                    <select
-                      id="create-dept"
-                      className="collections-select"
-                      value={createDepartmentId}
-                      onChange={(e) => setCreateDepartmentId(e.target.value)}
-                    >
-                      <option value="">No department</option>
-                      {data.departments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="collections-form-row">
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="create-tags">Tags (comma separated)</label>
-                    <input
-                      id="create-tags"
-                      type="text"
-                      className="collections-input"
-                      value={createTags}
-                      onChange={(e) => setCreateTags(e.target.value)}
-                      placeholder="e.g. policy, compliance, 2026"
-                    />
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="create-visibility">Visibility</label>
-                    <select
-                      id="create-visibility"
-                      className="collections-select"
-                      value={createVisibility}
-                      onChange={(e) => setCreateVisibility(e.target.value as 'private' | 'internal' | 'public')}
-                    >
-                      <option value="internal">Internal (Organization)</option>
-                      <option value="private">Private</option>
-                      <option value="public">Public</option>
-                    </select>
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="create-status">Status</label>
-                    <select
-                      id="create-status"
-                      className="collections-select"
-                      value={createStatus}
-                      onChange={(e) => setCreateStatus(e.target.value as 'active' | 'archived')}
-                    >
-                      <option value="active">Active</option>
-                      <option value="archived">Archived</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="collections-form-actions">
-                  <button
-                    type="submit"
-                    className="collections-button-primary"
-                    disabled={creatingSubmitting}
-                  >
-                    {creatingSubmitting ? 'Creating…' : 'Create shelf'}
-                  </button>
-                  <button
-                    type="button"
-                    className="collections-button-secondary"
-                    onClick={() => setCreating(false)}
-                    disabled={creatingSubmitting}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
-
-          {/* Edit Form Panel */}
-          {editing && (
-            <section className="collections-panel" aria-labelledby="edit-collection-title">
-              <p className="eyebrow">Edit shelf</p>
-              <h2 id="edit-collection-title" className="collections-title" style={{ fontSize: '1.5rem', marginTop: '0.25rem' }}>
-                Update {editing.name}
-              </h2>
-
-              <form className="collections-form" onSubmit={handleEdit} noValidate>
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="edit-name">Name *</label>
-                  <input
-                    id="edit-name"
-                    type="text"
-                    className="collections-input"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    maxLength={NAME_MAX_LENGTH}
-                    required
-                  />
-                  {editSubmitted && validateName(editName) && (
-                    <p className="collections-field-error">{validateName(editName)}</p>
-                  )}
-                </div>
-
-                <div className="collections-field">
-                  <label className="collections-label" htmlFor="edit-description">Description</label>
-                  <textarea
-                    id="edit-description"
-                    className="collections-textarea"
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    maxLength={DESCRIPTION_MAX_LENGTH}
-                  />
-                  {editSubmitted && validateDescription(editDescription) && (
-                    <p className="collections-field-error">{validateDescription(editDescription)}</p>
-                  )}
-                </div>
-
-                <div className="collections-form-row">
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-owner">Owner / Steward</label>
-                    <select
-                      id="edit-owner"
-                      className="collections-select"
-                      value={editOwnerId}
-                      onChange={(e) => setEditOwnerId(e.target.value)}
-                    >
-                      {activeMembers.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {memberDisplayName(m)} ({m.email})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-dept">Department</label>
-                    <select
-                      id="edit-dept"
-                      className="collections-select"
-                      value={editDepartmentId}
-                      onChange={(e) => setEditDepartmentId(e.target.value)}
-                    >
-                      <option value="">No department</option>
-                      {data.departments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="collections-form-row">
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-tags">Tags (comma separated)</label>
-                    <input
-                      id="edit-tags"
-                      type="text"
-                      className="collections-input"
-                      value={editTags}
-                      onChange={(e) => setEditTags(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-visibility">Visibility</label>
-                    <select
-                      id="edit-visibility"
-                      className="collections-select"
-                      value={editVisibility}
-                      onChange={(e) => setEditVisibility(e.target.value as 'private' | 'internal' | 'public')}
-                    >
-                      <option value="internal">Internal (Organization)</option>
-                      <option value="private">Private</option>
-                      <option value="public">Public</option>
-                    </select>
-                  </div>
-
-                  <div className="collections-field">
-                    <label className="collections-label" htmlFor="edit-status">Status</label>
-                    <select
-                      id="edit-status"
-                      className="collections-select"
-                      value={editStatus}
-                      onChange={(e) => setEditStatus(e.target.value as 'active' | 'archived')}
-                    >
-                      <option value="active">Active</option>
-                      <option value="archived">Archived</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="collections-form-actions">
-                  <button
-                    type="submit"
-                    className="collections-button-primary"
-                    disabled={editSubmitting}
-                  >
-                    {editSubmitting ? 'Saving…' : 'Save changes'}
-                  </button>
-                  <button
-                    type="button"
-                    className="collections-button-secondary"
-                    onClick={() => setEditing(null)}
-                    disabled={editSubmitting}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
-
-          {/* Delete Confirmation */}
-          {deleting && (
-            <div className="collections-confirm" role="alert">
-              <p className="eyebrow">Confirm deletion</p>
-              <p>
-                Are you sure you want to delete the collection <strong>{deleting.name}</strong>?
-                This action is permanent and cannot be undone.
-              </p>
-              <div className="collections-confirm-actions">
-                <button
-                  type="button"
-                  className="collections-button-danger"
-                  onClick={handleDelete}
-                  disabled={deleteSubmitting}
-                >
-                  {deleteSubmitting ? 'Deleting…' : 'Delete collection'}
-                </button>
-                <button
-                  type="button"
-                  className="collections-button-secondary"
-                  onClick={() => setDeleting(null)}
-                  disabled={deleteSubmitting}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
-          {data.collections.length === 0 ? (
-            <p className="collections-state" style={{ marginTop: '2rem' }}>
-              No collections have been created yet.
-            </p>
-          ) : (
-            <ul className="foundation-grid collections-grid" aria-label="Knowledge collections">
-              {data.collections.map((collection, index) => (
-                <li key={collection.id}>
-                  <CollectionCard
-                    collection={collection}
-                    cardIndex={(index + 1).toString().padStart(2, '0')}
-                    detailPath={collectionDetailPath(collection.id)}
-                    canManage={data.canManage}
-                    onEdit={openEdit}
-                    onDelete={(c) => setDeleting(c)}
-                  />
-                </li>
+              <option value="">Organization-wide (General)</option>
+              {data?.departments.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
               ))}
-            </ul>
-          )}
+            </select>
+          </div>
 
-          <p className="collections-footnote">
-            Organizing knowledge in a collection does not grant access to it.
-            Access is decided by your role and permissions.
-          </p>
-        </>
-      )}
-    </section>
+          <div className="cc-form-grid-2">
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="create-col-visibility">
+                Visibility
+              </label>
+              <select
+                id="create-col-visibility"
+                className="cc-select"
+                value={createVisibility}
+                onChange={(e) => setCreateVisibility(e.target.value as 'private' | 'internal' | 'public')}
+              >
+                <option value="internal">Internal (All Organization Members)</option>
+                <option value="private">Private (Department & Stewards Only)</option>
+                <option value="public">Public (Shared Across Workspaces)</option>
+              </select>
+            </div>
+
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="create-col-status">
+                Lifecycle Status
+              </label>
+              <select
+                id="create-col-status"
+                className="cc-select"
+                value={createStatus}
+                onChange={(e) => setCreateStatus(e.target.value as 'active' | 'archived')}
+              >
+                <option value="active">Active (Receiving Documents)</option>
+                <option value="archived">Archived (Read-only Shelf)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="create-col-tags">
+              Topic Tags (comma-separated)
+            </label>
+            <input
+              id="create-col-tags"
+              type="text"
+              className="cc-input"
+              value={createTags}
+              onChange={(e) => setCreateTags(e.target.value)}
+              placeholder="e.g. backend, architecture, security, guidelines"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Collection Modal */}
+      <Modal
+        isOpen={Boolean(editingCollection)}
+        onClose={() => !editSubmitting && setEditingCollection(null)}
+        title="Edit Knowledge Shelf"
+        subtitle="Update collection attributes, stewardship, and visibility boundaries."
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setEditingCollection(null)}
+              disabled={editSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="edit-collection-form"
+              isLoading={editSubmitting}
+            >
+              Save Changes
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-collection-form" onSubmit={handleEdit} className="cc-modal-form" noValidate>
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="edit-col-name">
+              Collection Name <span className="cc-required">*</span>
+            </label>
+            <input
+              id="edit-col-name"
+              type="text"
+              className={`cc-input ${editSubmitted && validateName(editName) ? 'has-error' : ''}`}
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              maxLength={NAME_MAX_LENGTH}
+              required
+            />
+            {editSubmitted && validateName(editName) && (
+              <p className="cc-field-error" role="alert">{validateName(editName)}</p>
+            )}
+          </div>
+
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="edit-col-desc">
+              Description
+            </label>
+            <textarea
+              id="edit-col-desc"
+              className={`cc-textarea ${editSubmitted && validateDescription(editDescription) ? 'has-error' : ''}`}
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              rows={3}
+              maxLength={DESCRIPTION_MAX_LENGTH}
+            />
+            {editSubmitted && validateDescription(editDescription) && (
+              <p className="cc-field-error" role="alert">{validateDescription(editDescription)}</p>
+            )}
+          </div>
+
+          <div className="cc-form-grid-2">
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="edit-col-dept">
+                Affiliated Department
+              </label>
+              <select
+                id="edit-col-dept"
+                className="cc-select"
+                value={editDepartmentId}
+                onChange={(e) => setEditDepartmentId(e.target.value)}
+              >
+                <option value="">Organization-wide (General)</option>
+                {data?.departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="edit-col-owner">
+                Lead Steward
+              </label>
+              <select
+                id="edit-col-owner"
+                className="cc-select"
+                value={editOwnerId}
+                onChange={(e) => setEditOwnerId(e.target.value)}
+              >
+                {activeMembers.map((m) => (
+                  <option key={m.id} value={m.id}>{memberDisplayName(m)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="cc-form-grid-2">
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="edit-col-visibility">
+                Visibility
+              </label>
+              <select
+                id="edit-col-visibility"
+                className="cc-select"
+                value={editVisibility}
+                onChange={(e) => setEditVisibility(e.target.value as 'private' | 'internal' | 'public')}
+              >
+                <option value="internal">Internal (All Organization Members)</option>
+                <option value="private">Private (Department & Stewards Only)</option>
+                <option value="public">Public (Shared Across Workspaces)</option>
+              </select>
+            </div>
+
+            <div className="cc-form-group">
+              <label className="cc-form-label" htmlFor="edit-col-status">
+                Lifecycle Status
+              </label>
+              <select
+                id="edit-col-status"
+                className="cc-select"
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as 'active' | 'archived')}
+              >
+                <option value="active">Active (Receiving Documents)</option>
+                <option value="archived">Archived (Read-only Shelf)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="cc-form-group">
+            <label className="cc-form-label" htmlFor="edit-col-tags">
+              Topic Tags (comma-separated)
+            </label>
+            <input
+              id="edit-col-tags"
+              type="text"
+              className="cc-input"
+              value={editTags}
+              onChange={(e) => setEditTags(e.target.value)}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Collection Confirmation Dialog */}
+      <ConfirmationDialog
+        isOpen={Boolean(deletingCollection)}
+        title="Delete Collection Shelf?"
+        message={`Are you sure you want to delete "${deletingCollection?.name}"? Any documents contained within this shelf will be orphaned or detached. This action cannot be undone.`}
+        confirmLabel={deleteSubmitting ? 'Deleting…' : 'Delete Collection'}
+        variant="danger"
+        isLoading={deleteSubmitting}
+        onConfirm={() => void handleDeleteConfirm()}
+        onClose={() => !deleteSubmitting && setDeletingCollection(null)}
+      />
+    </PageContainer>
   )
 }
-
 export default CollectionsPage

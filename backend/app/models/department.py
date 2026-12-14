@@ -18,7 +18,19 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -119,6 +131,12 @@ class DepartmentMembership(Base):
             "organization_membership_id",
             name="uq_department_memberships_department_membership",
         ),
+        Index(
+            "uq_department_memberships_one_primary_per_membership",
+            "organization_membership_id",
+            unique=True,
+            postgresql_where=text("is_primary = true"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -139,6 +157,13 @@ class DepartmentMembership(Base):
         ForeignKey("organization_memberships.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
     )
 
     created_at: Mapped[datetime] = mapped_column(

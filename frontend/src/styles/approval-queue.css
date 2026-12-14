@@ -1,135 +1,368 @@
-/* Approval Queue — DESIGN.md §21 (approval queue), §19 (document management),
-   §12 (editorial tables), §13 (status language), §7, §9, §10, §27-30.
-   Existing tokens only. Single established breakpoint: 760px. */
+/* Approval Queue & Review — CleverCrest Design System
+   Existing tokens only. No hardcoded hex colors. Single established breakpoint: 768px. */
 
 /* Queue page */
-.approval-queue-page{max-width:84rem}
-.approval-queue-header{max-width:48rem;margin-bottom:var(--space-6)}
-.approval-queue-title{max-width:40rem;margin-top:var(--space-3);font-size:clamp(2rem,4vw,2.5rem);font-weight:600;letter-spacing:-.02em;line-height:var(--line-height-page-title)}
-.approval-queue-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
-.approval-queue-state{max-width:38rem;color:var(--color-muted);font-size:1rem;line-height:1.6}
-.approval-queue-state-error{max-width:38rem;padding:var(--space-5);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-card);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
-.approval-queue-state-error .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
-.approval-queue-state-error p:last-child{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.approval-queue-page {
+  max-width: 84rem;
+}
 
-/* Queue count — one card only; the count is derived from the loaded queue. */
-.approval-queue-overview{max-width:34rem;margin-top:var(--space-5)}
-.approval-queue-summary{margin-top:var(--space-5);margin-bottom:var(--space-4)}
-.approval-queue-empty{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
-.approval-queue-empty .eyebrow{margin:0}
-.approval-queue-empty p:last-child{margin-top:0!important;color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
-.approval-queue-footnote{max-width:44rem;margin-top:var(--space-6);color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.55}
+/* KPI Metric Cards Grid */
+.approval-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
 
-/* Editorial data table (§12): small muted headers, generous spacing,
-   subtle separators, faint hover, no excessive boxes. */
-.approval-queue-table{width:100%;border-collapse:collapse;text-align:left}
-.approval-queue-table th{padding:var(--space-2) var(--space-3) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
-.approval-queue-table td{padding:var(--space-4) var(--space-3);border-bottom:1px solid var(--color-border);color:var(--color-text);font-size:var(--font-size-body);vertical-align:top;overflow-wrap:anywhere}
-.approval-queue-table th:first-child,.approval-queue-table td:first-child{padding-left:0}
-.approval-queue-table th:last-child,.approval-queue-table td:last-child{padding-right:0}
-.approval-queue-table tbody tr{transition:background .15s ease}
-.approval-queue-table tbody tr:hover{background:color-mix(in srgb,var(--color-sage) 7%,transparent)}
-.approval-queue-table tbody tr:last-child td{border-bottom:0}
-.approval-queue-cell-name{color:var(--color-ink);font-weight:600}
-.approval-queue-cell-type{color:var(--color-clay);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.08em;white-space:nowrap}
-.approval-queue-collection-link{color:var(--color-brand-strong);font-weight:500;text-decoration:none}
-.approval-queue-collection-link:hover{text-decoration:underline}
-.approval-queue-review-link{color:var(--color-brand-strong);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.04em;text-decoration:none;white-space:nowrap}
-.approval-queue-review-link:hover{text-decoration:underline}
+.approval-kpi-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s ease, transform .15s ease;
+  width: 100%;
+  box-sizing: border-box;
+}
 
-/* Review screen */
-.approval-review-page{max-width:84rem}
-.approval-review-back{margin-bottom:var(--space-5)}
-.approval-review-back a{color:var(--color-brand-strong);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.04em;text-decoration:none}
-.approval-review-back a:hover{text-decoration:underline}
-.approval-review-header{max-width:44rem;margin-bottom:var(--space-6)}
-.approval-review-title-row{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-3)}
-.approval-review-title{max-width:36rem;margin-top:0}
-.approval-review-subheading{max-width:38rem;margin-top:var(--space-4);color:var(--color-muted);font-size:1rem;line-height:1.6}
-.approval-review-state{max-width:38rem;color:var(--color-muted);font-size:1rem;line-height:1.6}
-.approval-review-state .eyebrow{margin-bottom:var(--space-2)}
-.approval-review-state p{line-height:1.6}
-.approval-review-state-empty{padding:var(--space-6) var(--space-5);border:1px solid var(--color-border);border-radius:var(--radius-card);background:var(--color-surface);box-shadow:var(--shadow-soft)}
-.approval-review-state-empty p:last-of-type{max-width:34rem;color:var(--color-text);font-size:var(--font-size-body)}
-.approval-review-state-link{display:inline-block;margin-top:var(--space-4);color:var(--color-brand-strong);font-size:var(--font-size-metadata);font-weight:600;letter-spacing:.04em;text-decoration:none}
-.approval-review-state-link:hover{text-decoration:underline}
-.approval-review-state-error{max-width:38rem;padding:var(--space-5);border:1px solid color-mix(in srgb,var(--color-critical) 40%,var(--color-border));border-radius:var(--radius-card);background:color-mix(in srgb,var(--color-critical) 6%,var(--color-surface))}
-.approval-review-state-error .eyebrow{margin:0 0 var(--space-2);color:var(--color-critical)}
-.approval-review-state-error p:last-child{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
+.approval-kpi-card:hover {
+  border-color: var(--color-brand);
+  transform: translateY(-1px);
+}
 
-/* Open canvas with structured surfaces: two related surfaces, not a stack of
-   nested boxes. */
-.approval-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gutter);margin-top:var(--space-5)}
-.approval-review-note{max-width:42rem;margin-top:var(--space-2);color:var(--color-muted);font-size:var(--font-size-body);line-height:1.6}
-.approval-review-rows{display:grid;gap:var(--space-2);margin:var(--space-4) 0 0;padding-top:var(--space-4);border-top:1px solid var(--color-border)}
-.approval-review-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-4)}
-.approval-review-row dt{color:var(--color-muted);font-size:var(--font-size-metadata)}
-.approval-review-row dd{min-width:0;margin:0;color:var(--color-ink);font-size:var(--font-size-body);font-weight:600;overflow-wrap:anywhere;text-align:right}
-.approval-review-empty{margin-top:var(--space-4);color:var(--color-muted);font-size:var(--font-size-body)}
+.approval-kpi-card.is-active {
+  border-color: var(--color-brand);
+  background: color-mix(in srgb, var(--color-brand) 6%, var(--color-surface));
+  outline: 2px solid color-mix(in srgb, var(--color-brand) 30%, transparent);
+}
 
-/* Approval history — ordered list, no colour-only meaning (§13, §30). */
-.approval-history-list{display:grid;gap:0;margin:var(--space-4) 0 0;padding:0;list-style:none}
-.approval-history-item{padding:var(--space-3) 0;border-top:1px solid var(--color-border)}
-.approval-history-item:first-child{border-top:0}
-.approval-history-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3)}
-.approval-history-action{margin:0;color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
-.approval-history-time{flex:none;color:var(--color-muted);font-size:var(--font-size-metadata);white-space:nowrap}
-.approval-history-actor{margin-top:var(--space-1);color:var(--color-muted);font-size:var(--font-size-metadata)}
+.approval-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
 
-/* Review actions (§10): primary Deep Moss, restrained destructive red. */
-.approval-review-decision{margin-top:var(--space-5)}
-.approval-review-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-4);margin-top:var(--space-5);padding-top:var(--space-5);border-top:1px solid var(--color-border)}
-.approval-button-primary,.approval-button-danger,.approval-button-secondary,.approval-button-revision{min-height:2.875rem;padding:0 var(--space-5);border-radius:var(--radius-button);font-size:var(--font-size-body);font-weight:600;cursor:pointer}
-.approval-button-primary{border:1px solid var(--color-brand);background:var(--color-brand);color:var(--color-surface)}
-.approval-button-primary:hover:not(:disabled){background:var(--color-brand-strong)}
-.approval-button-danger{border:1px solid color-mix(in srgb,var(--color-critical) 56%,var(--color-border));background:var(--color-surface);color:var(--color-critical)}
-.approval-button-danger:hover:not(:disabled){background:color-mix(in srgb,var(--color-critical) 10%,var(--color-surface))}
-.approval-button-revision{border:1px solid color-mix(in srgb,var(--color-clay) 56%,var(--color-border));background:color-mix(in srgb,var(--color-clay) 8%,var(--color-surface));color:var(--color-clay)}
-.approval-button-revision:hover:not(:disabled){background:color-mix(in srgb,var(--color-clay) 18%,var(--color-surface));border-color:var(--color-clay)}
-.approval-button-secondary{border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text)}
-.approval-button-secondary:hover:not(:disabled){background:color-mix(in srgb,var(--color-brand) 8%,var(--color-surface))}
-.approval-button-primary:disabled,.approval-button-danger:disabled,.approval-button-secondary:disabled,.approval-button-revision:disabled{opacity:0.5;cursor:not-allowed}
+.approval-kpi-label {
+  font-size: var(--font-size-metadata);
+  font-weight: 600;
+  color: var(--color-muted);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
 
-.approval-comment-label{display:block;margin-top:var(--space-4);font-size:var(--font-size-metadata);font-weight:600;color:var(--color-text)}
-.approval-comment-textarea{width:100%;margin-top:var(--space-2);padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-input);background:var(--color-surface);color:var(--color-text);font-family:inherit;font-size:var(--font-size-body);resize:vertical;min-height:4.5rem;box-sizing:border-box}
-.approval-comment-textarea:focus{outline:2px solid var(--color-brand);outline-offset:1px}
-.approval-comment-hint{display:block;margin-top:var(--space-1);font-size:var(--font-size-metadata);color:var(--color-muted)}
+.approval-kpi-val {
+  font-size: clamp(1.3rem, 2vw, 1.75rem);
+  font-weight: 700;
+  color: var(--color-ink);
+  line-height: 1.2;
+}
 
-.approval-banner{margin-top:var(--space-4);padding:var(--space-4);border-radius:var(--radius-card);border:1px solid var(--color-border)}
-.approval-banner-success{background:color-mix(in srgb,var(--color-brand) 10%,var(--color-surface));border-color:color-mix(in srgb,var(--color-brand) 30%,var(--color-border));color:var(--color-ink)}
-.approval-banner-error{background:color-mix(in srgb,var(--color-critical) 10%,var(--color-surface));border-color:color-mix(in srgb,var(--color-critical) 30%,var(--color-border));color:var(--color-critical)}
-.approval-banner-warning{background:color-mix(in srgb,var(--color-clay) 12%,var(--color-surface));border-color:color-mix(in srgb,var(--color-clay) 30%,var(--color-border));color:var(--color-ink)}
-.approval-history-comment{margin-top:var(--space-1);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:color-mix(in srgb,var(--color-surface-muted) 80%,transparent);color:var(--color-ink);font-size:var(--font-size-body);font-style:italic}
+.approval-kpi-sub {
+  font-size: 0.72rem;
+  color: var(--color-muted);
+}
 
-/* Honest feedback that the approval service is not connected. */
-.approval-review-notice{margin-top:var(--space-5);padding:var(--space-4);border:1px solid var(--color-border);border-radius:var(--radius-button);background:var(--color-surface-muted)}
-.approval-review-notice .eyebrow{margin:0 0 var(--space-2);color:var(--color-clay)}
-.approval-review-notice p{color:var(--color-text);font-size:var(--font-size-body);line-height:1.6}
-.approval-review-notice p:first-of-type{color:var(--color-ink);font-weight:600}
+/* KPI loading placeholder state */
+.approval-kpi-card.is-loading {
+  cursor: default;
+  pointer-events: none;
+}
 
-/* Recompose rather than shrink (§29). Table semantics are preserved; only the
-   visual layout changes. */
-@media(max-width:760px){
-  .approval-queue-page,.approval-review-page{max-width:none}
-  .approval-queue-overview{max-width:none}
-  .approval-queue-summary{margin-top:var(--space-4);margin-bottom:var(--space-3)}
-  .approval-queue-table,.approval-queue-table tbody,.approval-queue-table tr,.approval-queue-table td{display:block;width:100%}
-  .approval-queue-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
-  .approval-queue-table tbody tr{padding:var(--space-4) 0;border-bottom:1px solid var(--color-border)}
-  .approval-queue-table tbody tr:last-child{border-bottom:0}
-  .approval-queue-table td,.approval-queue-table td:first-child,.approval-queue-table td:last-child{padding:var(--space-1) 0;border-bottom:0}
-  .approval-queue-table td::before{content:attr(data-label);display:block;margin-bottom:.125rem;color:var(--color-muted);font-size:var(--font-size-metadata);font-weight:500;letter-spacing:.06em;text-transform:uppercase}
-  .approval-queue-table tbody tr:hover{background:none}
-  .approval-queue-cell-type{white-space:normal}
-  .approval-queue-review-link{display:inline-block;margin-top:var(--space-1)}
-  .approval-queue-empty{padding:var(--space-5) var(--space-4)}
-  .approval-queue-footnote{margin-top:var(--space-5)}
-  .approval-review-header{margin-bottom:var(--space-5)}
-  .approval-review-title-row{align-items:flex-start;flex-direction:column;gap:var(--space-2)}
-  .approval-review-grid{grid-template-columns:1fr;gap:var(--space-4)}
-  .approval-review-row{flex-direction:column;gap:var(--space-1)}
-  .approval-review-row dd{text-align:left}
-  .approval-history-head{flex-direction:column;gap:var(--space-1)}
-  .approval-review-buttons{flex-direction:column;align-items:stretch;gap:var(--space-3)}
-  .approval-review-buttons .approval-button-primary,.approval-review-buttons .approval-button-danger,.approval-review-buttons .approval-button-revision{width:100%}
+/* Queue Toolbar — 2 Structured Rows */
+.approval-toolbar-container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+}
+
+.approval-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.approval-toolbar-search {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.approval-toolbar-row-2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.approval-toolbar-collection-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.approval-toolbar-collection-wrap .cc-select-container {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.approval-count {
+  font-size: var(--font-size-metadata);
+  color: var(--color-muted);
+  white-space: nowrap;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.approval-pagination-wrap {
+  margin-top: var(--space-4);
+}
+
+/* Document link hover */
+.cc-doc-link:hover {
+  text-decoration: underline !important;
+}
+
+/* ==========================================================================
+   Approval Review Console (§5)
+   ========================================================================== */
+
+.approval-review-page {
+  max-width: 84rem;
+}
+
+.approval-review-back {
+  margin-bottom: var(--space-4);
+}
+
+.approval-review-back a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-brand-strong);
+  font-size: var(--font-size-metadata);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.approval-review-back a:hover {
+  text-decoration: underline;
+}
+
+.approval-review-header-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  margin-top: var(--space-2);
+}
+
+/* 65% / 35% Split Layout */
+.approval-review-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+  margin-top: var(--space-4);
+}
+
+.approval-review-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.approval-review-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Review Metadata Row */
+.approval-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  margin: var(--space-3) 0;
+}
+
+.approval-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.approval-meta-label {
+  font-size: var(--font-size-metadata);
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  font-weight: 600;
+}
+
+.approval-meta-value {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+/* File Preview Box */
+.approval-preview-card {
+  min-height: 18rem;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.approval-preview-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  background: var(--color-surface-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  text-align: center;
+  gap: var(--space-3);
+}
+
+.approval-preview-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-brand);
+  border: 1px solid var(--color-border);
+}
+
+/* Timeline Audit Items */
+.approval-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.approval-audit-item {
+  display: flex;
+  gap: var(--space-3);
+  position: relative;
+}
+
+.approval-audit-marker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.approval-audit-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--color-brand);
+  flex-shrink: 0;
+  margin-top: 0.25rem;
+}
+
+.approval-audit-line {
+  width: 2px;
+  flex: 1;
+  background: var(--color-border);
+  margin-top: var(--space-1);
+}
+
+.approval-audit-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: 1;
+}
+
+.approval-audit-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.approval-audit-action {
+  font-weight: 600;
+  color: var(--color-ink);
+  font-size: var(--font-size-body);
+}
+
+.approval-audit-time {
+  font-size: var(--font-size-metadata);
+  color: var(--color-muted);
+}
+
+.approval-audit-actor {
+  font-size: var(--font-size-metadata);
+  color: var(--color-text-secondary);
+}
+
+.approval-audit-comment {
+  font-size: var(--font-size-body);
+  font-style: italic;
+  color: var(--color-ink);
+  background: var(--color-surface-secondary);
+  border-left: 3px solid var(--color-brand);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-top: var(--space-1);
+}
+
+/* Responsive adjustments */
+@media (max-width: 900px) {
+  .approval-review-workspace {
+    grid-template-columns: 1fr;
+  }
+  .approval-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .approval-meta-grid {
+    grid-template-columns: 1fr;
+  }
+  .approval-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .approval-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .approval-toolbar-left {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

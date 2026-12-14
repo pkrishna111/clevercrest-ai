@@ -31,6 +31,16 @@ from pydantic import BaseModel, ConfigDict, Field
 MembershipStatusValue = Literal["active", "suspended", "removed"]
 
 
+class DepartmentAssignmentSummary(BaseModel):
+    """A department assignment summary for a member."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    is_primary: bool
+
+
 class MemberResponse(BaseModel):
     """One organization membership with the identity and role behind it."""
 
@@ -38,7 +48,7 @@ class MemberResponse(BaseModel):
 
     id: UUID
     user_id: UUID
-    email: str
+    email: str | None = None
     first_name: str
     last_name: str | None
     membership_status: str
@@ -46,7 +56,21 @@ class MemberResponse(BaseModel):
     role_name: str
     role_is_system: bool
     joined_at: datetime
-    is_email_verified: bool
+    is_email_verified: bool | None = None
+    department_id: UUID | None = None
+    department_name: str | None = None
+    departments: list[DepartmentAssignmentSummary] = Field(default_factory=list)
+
+
+class MemberDepartmentUpdate(BaseModel):
+    """Assign or unassign a member's primary department."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: UUID | None = Field(
+        default=None,
+        description="The primary department ID to assign, or None to unassign.",
+    )
 
 
 class MemberListResponse(BaseModel):

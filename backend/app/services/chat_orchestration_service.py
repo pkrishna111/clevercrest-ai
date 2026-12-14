@@ -14,6 +14,7 @@ Orchestrates full-turn conversational RAG interactions:
 from datetime import datetime, timezone
 import hashlib
 import logging
+import re
 from typing import Any
 import uuid
 
@@ -24,7 +25,11 @@ from sqlalchemy.orm import Session
 
 from app.models.chat_turn import ChatTurnIdempotency, ChatTurnStatus
 from app.models.collection import Collection, CollectionStatus
-from app.models.conversation import Conversation
+from app.models.conversation import (
+    Conversation,
+    DEFAULT_CONVERSATION_TITLE,
+    MAX_CONVERSATION_TITLE_LENGTH,
+)
 from app.models.document import Document, DocumentStatus
 from app.models.message import Message
 from app.models.organization_membership import (
@@ -38,6 +43,7 @@ from app.schemas.message import MessageCreate, MessageResponse
 from app.schemas.rag import RAGQueryRequest, RAGSourceCitation
 from app.services.conversation_service import ConversationService
 from app.services.message_service import MessageService
+from app.services.rag.base import LLMGenerationRequest
 from app.services.rag.service import RAGService
 
 logger = logging.getLogger(__name__)
@@ -136,10 +142,12 @@ class ChatOrchestrationService:
     def _validate_scope_filters(
         self,
         organization_id: uuid.UUID,
+        membership: OrganizationMembership,
         collection_id: uuid.UUID | None,
         document_id: uuid.UUID | None,
     ) -> None:
         """Validate caller-provided scope filters before message persistence or retrieval."""
+        from app.services.collection_service import is_collection_accessible
         if collection_id:
             col = self.db.scalar(
                 select(Collection).where(
@@ -152,6 +160,11 @@ class ChatOrchestrationService:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Specified collection not found or inactive within this organization.",
+                )
+            if not is_collection_accessible(self.db, membership, collection_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User does not have access to the specified collection.",
                 )
 
         if document_id:
@@ -176,6 +189,11 @@ class ChatOrchestrationService:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Specified document does not belong to the requested collection.",
+                )
+            if not is_collection_accessible(self.db, membership, doc.collection_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="User does not have access to the collection containing this document.",
                 )
 
     def _build_response(
@@ -236,7 +254,7 @@ class ChatOrchestrationService:
         7. Returns structured ChatMessageResponse.
         """
         # 1. Authorization checks before any external or retrieval operations
-        self._require_permission(organization_id, user_id, "documents.view")
+        membership = self._require_permission(organization_id, user_id, "documents.view")
         conversation = self._require_owned_conversation(
             organization_id, conversation_id, user_id
         )
@@ -244,6 +262,7 @@ class ChatOrchestrationService:
         # 2. Scope filter validation
         self._validate_scope_filters(
             organization_id=organization_id,
+            membership=membership,
             collection_id=request.collection_id,
             document_id=request.document_id,
         )
@@ -461,9 +480,27 @@ class ChatOrchestrationService:
             self.db.rollback()
             logger.exception("Failed to update idempotency record status to completed")
 
+        # 6.5. Automatic conversation title generation on first turn
+        # Only triggers when conversation still has the default title, preserving user-customized renames.
+        if conversation.title == DEFAULT_CONVERSATION_TITLE:
+            try:
+                new_title = self._generate_conversation_title(
+                    user_question=request.message,
+                    assistant_answer=rag_response.answer,
+                )
+                if new_title and new_title != DEFAULT_CONVERSATION_TITLE:
+                    conversation.title = new_title[:MAX_CONVERSATION_TITLE_LENGTH]
+                    self.db.commit()
+                    self.db.refresh(conversation)
+                    logger.info("Auto-named conversation %s to '%s'", conversation.id, conversation.title)
+            except Exception as exc:
+                self.db.rollback()
+                logger.warning("Failed to auto-generate title for conversation %s: %s", conversation.id, exc)
+
         # 7. Assemble and return client response
         return ChatMessageResponse(
             conversation_id=conversation.id,
+            conversation_title=conversation.title,
             user_message=MessageResponse.model_validate(user_msg),
             assistant_message=MessageResponse.model_validate(assistant_msg),
             sources=rag_response.sources,
@@ -471,3 +508,48 @@ class ChatOrchestrationService:
             response_mode=rag_response.response_mode,
             execution_time_ms=rag_response.execution_time_ms,
         )
+
+    def _deterministic_title(self, question: str) -> str:
+        """Derive a clean, concise deterministic title from the user question."""
+        cleaned = re.sub(r"[^\w\s-]", "", question).strip()
+        words = cleaned.split()
+        if not words:
+            return DEFAULT_CONVERSATION_TITLE
+        short_title = " ".join(words[:6])
+        if len(short_title) > 50:
+            short_title = short_title[:47] + "..."
+        return short_title.capitalize()
+
+    def _generate_conversation_title(
+        self,
+        user_question: str,
+        assistant_answer: str,
+    ) -> str:
+        """Generate a concise 3-5 word conversation title using active LLM provider with deterministic fallback."""
+        try:
+            prompt = (
+                f"Generate a concise 3-5 word title summarizing this conversation topic. "
+                f"Do NOT use quotes, markdown, punctuation, or generic titles like 'New Chat'.\n\n"
+                f"User: {user_question[:250]}\n"
+                f"Assistant: {assistant_answer[:250]}\n\n"
+                f"Title:"
+            )
+            llm_req = LLMGenerationRequest(
+                prompt=prompt,
+                system_prompt="You generate brief 3 to 5 word titles for conversations. Reply ONLY with the title.",
+                max_tokens=25,
+                temperature=0.0,
+            )
+            llm_res = self.rag_service.llm_provider.generate(llm_req)
+            candidate = llm_res.content.strip().strip('"\'`*#.')
+            candidate = re.sub(r"^Title:\s*", "", candidate, flags=re.IGNORECASE).strip()
+            if (
+                candidate
+                and len(candidate) <= 80
+                and candidate.lower() not in ("new conversation", "new chat", "conversation", "untitled")
+            ):
+                return candidate
+        except Exception as exc:
+            logger.info("LLM auto-title generation fallback used: %s", exc)
+
+        return self._deterministic_title(user_question)

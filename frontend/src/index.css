@@ -3,6 +3,8 @@
 @import './styles/base.css';
 @import './styles/foundation.css';
 @import './styles/ui.css';
+@import './styles/components.css';
+@import './styles/shell.css';
 @import './styles/settings.css';
 @import './styles/dashboard.css';
 @import './styles/ai-assistant.css';
@@ -11,6 +13,7 @@
 @import './styles/approval-queue.css';
 @import './styles/processing-jobs.css';
 @import './styles/audit-logs.css';
+@import './styles/access-requests.css';
 @import './styles/notifications.css';
 @import './styles/search.css';
 @import './styles/roles-permissions.css';

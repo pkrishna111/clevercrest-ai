@@ -1,5 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  ArrowLeft,
+  Files,
+  Building2,
+  Trash2,
+  Upload,
+  Calendar,
+  User,
+  Shield,
+  Plus,
+  Eye,
+} from 'lucide-react'
 import { routePaths } from '../../app/router/routes'
 import {
   deleteCollection,
@@ -13,6 +25,16 @@ import {
   resolveActiveOrganization,
 } from '../roles-permissions/rolesPermissionsApi'
 import { StatusChip } from '../../components/ui/StatusChip'
+import { Badge } from '../../components/ui/Badge'
+import { PageContainer } from '../../components/ui/PageContainer'
+import { Button } from '../../components/ui/Button'
+import { DetailHero } from '../../components/ui/DetailHero'
+import { Tabs, type TabItem } from '../../components/ui/Tabs'
+import { Card } from '../../components/ui/Card'
+import { ConfirmationDialog } from '../../components/ui/ConfirmationDialog'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { SearchInput } from '../../components/ui/SearchInput'
+import { useToast } from '../../components/ui/useToast'
 import { CollectionMark } from './components/CollectionMark'
 
 type DetailRenderState =
@@ -22,286 +44,418 @@ type DetailRenderState =
   | { kind: 'error'; collectionId: string; message?: string }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
+  } catch {
+    return iso
+  }
 }
 
 function documentStatusLabel(status: KnowledgeDocumentStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1)
 }
 
-function CollectionDocumentList({ detail }: { detail: CollectionDetail }) {
-  const { collection, documents } = detail
-
-  if (documents.length === 0) {
-    return <p className="collection-detail-empty">This shelf does not hold any documents yet.</p>
-  }
-
-  return (
-    <ul className="collection-document-list" aria-label={`Documents in ${collection.name}`}>
-      {documents.map((document) => (
-        <li key={document.id} className="collection-document-item">
-          <div className="collection-document-head">
-            <span className="collection-document-type">{document.fileType}</span>
-            <StatusChip
-              status={document.status}
-              label={documentStatusLabel(document.status)}
-              ariaLabel={`Status: ${documentStatusLabel(document.status)}`}
-            />
-          </div>
-          <p className="collection-document-name">
-            <Link
-              className="documents-title-link"
-              to={`${routePaths.documents}/${document.id}`}
-            >
-              {document.name}
-            </Link>
-          </p>
-          <p className="collection-document-metadata">
-            {document.version}
-            {' · '}
-            {document.uploaderName}
-            {' · Updated '}
-            {formatDate(document.updatedAt)}
-          </p>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 export function CollectionDetailsPage() {
-  const { collectionId = '' } = useParams()
+  const { collectionId = '' } = useParams<{ collectionId: string }>()
   const navigate = useNavigate()
+  const toast = useToast()
+
   const [state, setState] = useState<DetailRenderState>({
     kind: 'loading',
-    collectionId: '',
+    collectionId,
   })
-  const [deleting, setDeleting] = useState(false)
+
+  // Tabs state: 'documents' | 'sharing' | 'settings'
+  const [activeTab, setActiveTab] = useState('documents')
+
+  // Documents search within collection
+  const [docSearch, setDocSearch] = useState('')
+
+  // Delete collection confirmation
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  const loadDetail = useCallback(async () => {
+    setState({ kind: 'loading', collectionId })
+    const orgsRes = await getOrganizations()
+
+    let canManage = false
+    let orgId = ''
+    if (orgsRes.kind === 'success' && orgsRes.organizations.length > 0) {
+      const organization = resolveActiveOrganization(orgsRes.organizations)
+      if (organization) {
+        orgId = organization.id
+        canManage =
+          organization.role_is_system &&
+          (organization.role_name === 'owner' || organization.role_name === 'admin')
+      }
+    }
+
+    const result: GetCollectionDetailResult = await getCollectionDetail(collectionId, orgId || undefined)
+
+    if (result.kind === 'success') {
+      const effectiveOrgId = orgId || result.detail.collection.organization_id
+      setState({
+        kind: 'success',
+        collectionId,
+        detail: result.detail,
+        canManage,
+        orgId: effectiveOrgId,
+      })
+      return
+    }
+
+    setState({
+      kind: result.kind === 'not_found' ? 'missing' : 'error',
+      collectionId,
+      message: 'message' in result ? result.message : undefined,
+    })
+  }, [collectionId])
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const orgsRes = await getOrganizations()
-      if (cancelled) return
-
-      let canManage = false
-      let orgId = ''
-      if (orgsRes.kind === 'success' && orgsRes.organizations.length > 0) {
-        const organization = resolveActiveOrganization(orgsRes.organizations)
-        if (organization) {
-          orgId = organization.id
-          canManage =
-            organization.role_is_system &&
-            (organization.role_name === 'owner' || organization.role_name === 'admin')
-        }
+      if (!cancelled) {
+        await loadDetail()
       }
-
-      const result: GetCollectionDetailResult = await getCollectionDetail(collectionId, orgId || undefined)
-      if (cancelled) return
-
-      if (result.kind === 'success') {
-        setState({
-          kind: 'success',
-          collectionId,
-          detail: result.detail,
-          canManage,
-          orgId: orgId || result.detail.collection.organization_id,
-        })
-        return
-      }
-
-      setState({
-        kind: result.kind === 'not_found' ? 'missing' : 'error',
-        collectionId,
-        message: 'message' in result ? result.message : undefined,
-      })
     })()
-
     return () => {
       cancelled = true
     }
-  }, [collectionId])
+  }, [loadDetail])
 
-  const view: DetailRenderState =
+  const view: DetailRenderState = useMemo(() => (
     state.collectionId === collectionId ? state : { kind: 'loading', collectionId }
+  ), [state, collectionId])
 
-  const handleDelete = async () => {
+  // Delete collection handler
+  const handleDeleteConfirm = async () => {
     if (view.kind !== 'success') return
     setDeleteSubmitting(true)
-    setErrorMessage(null)
 
     try {
       const result = await deleteCollection(view.orgId, collectionId)
       if (result.kind === 'success') {
-        navigate(routePaths.collections)
+        toast.success('Collection shelf deleted.')
+        navigate(routePaths.collections, { replace: true })
       } else {
         const errorText =
-          'message' in result && typeof result.message === 'string'
+          result.kind === 'forbidden' || result.kind === 'not_found'
             ? result.message
             : 'Failed to delete collection.'
-        setErrorMessage(errorText)
+        toast.error(errorText)
       }
     } finally {
       setDeleteSubmitting(false)
     }
   }
 
+  // Filtered documents
+  const filteredDocuments = useMemo(() => {
+    if (view.kind !== 'success') return []
+    const docs = view.detail.documents
+    if (!docSearch.trim()) return docs
+    const q = docSearch.toLowerCase()
+    return docs.filter(
+      (d) =>
+        d.name.toLowerCase().includes(q) ||
+        (d.uploaderName && d.uploaderName.toLowerCase().includes(q)) ||
+        d.fileType.toLowerCase().includes(q),
+    )
+  }, [view, docSearch])
+
+  // Fallback states
+  if (view.kind === 'loading') {
+    return (
+      <PageContainer className="collection-detail-workspace">
+        <div className="collection-detail-back-bar">
+          <Link to={routePaths.collections} className="cc-breadcrumb-back">
+            <ArrowLeft size={16} />
+            <span>Back to Collections</span>
+          </Link>
+        </div>
+        <div className="cc-collection-detail-skeleton">
+          <div className="skeleton-title-box" />
+          <div className="skeleton-tabs-box" />
+          <div className="skeleton-content-box" />
+        </div>
+      </PageContainer>
+    )
+  }
+
+  if (view.kind === 'missing' || view.kind === 'error') {
+    return (
+      <PageContainer className="collection-detail-workspace">
+        <div className="collection-detail-back-bar">
+          <Link to={routePaths.collections} className="cc-breadcrumb-back">
+            <ArrowLeft size={16} />
+            <span>Back to Collections</span>
+          </Link>
+        </div>
+        <EmptyState
+          icon={<Building2 size={36} />}
+          title={view.kind === 'missing' ? 'Collection Not Found' : 'Shelf Unavailable'}
+          description={
+            view.kind === 'missing'
+              ? 'This collection does not exist or has been removed from your organization.'
+              : view.message || 'Could not load this collection shelf at this time.'
+          }
+          action={
+            <Button variant="outline" onClick={() => navigate(routePaths.collections)}>
+              Return to Collections
+            </Button>
+          }
+        />
+      </PageContainer>
+    )
+  }
+
+  const { collection } = view.detail
+  const isEmpty = collection.documentCount === 0
+
+  const tabs: TabItem[] = [
+    {
+      id: 'documents',
+      label: `Documents (${view.detail.documents.length})`,
+      icon: <Files size={15} />,
+    },
+    {
+      id: 'settings',
+      label: 'Shelf Information',
+      icon: <Building2 size={15} />,
+    },
+  ]
+
   return (
-    <section className="collections-page collection-detail-page" aria-labelledby="collection-detail-title">
-      <nav className="collection-detail-back" aria-label="Breadcrumb">
-        <Link to={routePaths.collections}>← All collections</Link>
-      </nav>
+    <PageContainer className="collection-detail-workspace">
+      {/* Breadcrumb Back Link */}
+      <div className="collection-detail-back-bar">
+        <Link to={routePaths.collections} className="cc-breadcrumb-back">
+          <ArrowLeft size={15} />
+          <span>Collections</span>
+        </Link>
+        <span className="cc-breadcrumb-separator">/</span>
+        <span className="cc-breadcrumb-current">{collection.name}</span>
+      </div>
 
-      {view.kind === 'loading' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge</p>
-          <h1 id="collection-detail-title" className="collections-title">Loading collection…</h1>
-          <p className="collections-state" role="status" aria-live="polite">Preparing this knowledge shelf.</p>
-        </>
-      )}
-
-      {view.kind === 'missing' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge</p>
-          <h1 id="collection-detail-title" className="collections-title">Collection not found</h1>
-          <p className="collections-state" role="alert" aria-live="assertive">
-            This collection does not exist or is no longer available. Return to Collections to choose another shelf.
-          </p>
-        </>
-      )}
-
-      {view.kind === 'error' && (
-        <>
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge</p>
-          <h1 id="collection-detail-title" className="collections-title">Collection unavailable</h1>
-          <p className="collections-state collections-state-error" role="alert" aria-live="assertive">
-            {view.message ?? 'This collection could not be loaded. Return shortly or sign out if the issue continues.'}
-          </p>
-        </>
-      )}
-
-      {view.kind === 'success' && (
-        <>
-          <header className="collection-detail-header">
-            <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-            <p className="eyebrow">Knowledge shelf</p>
-            <div className="collection-detail-title-row">
-              <CollectionMark variant={view.detail.collection.mark} />
-              <h1 id="collection-detail-title" className="collections-title collection-detail-title">
-                {view.detail.collection.name}
-              </h1>
-            </div>
-            {view.detail.collection.description && (
-              <p className="collections-subheading">{view.detail.collection.description}</p>
+      {/* Redesigned Collection Detail Header via shared DetailHero */}
+      <DetailHero
+        icon={<CollectionMark size="lg" />}
+        title={collection.name}
+        badges={
+          <>
+            {collection.status === 'archived' ? (
+              <StatusChip status="inactive" label="Archived" ariaLabel="Status: Archived" />
+            ) : isEmpty ? (
+              <Badge size="sm" tone="neutral" variant="subtle">Empty shelf</Badge>
+            ) : (
+              <StatusChip
+                status={collection.knowledgeStatus ?? 'pending'}
+                label={
+                  collection.knowledgeStatus === 'approved'
+                    ? 'Approved'
+                    : collection.knowledgeStatus === 'pending'
+                      ? 'Awaiting Approval'
+                      : 'Processing'
+                }
+              />
             )}
+            <Badge
+              size="sm"
+              tone={collection.visibility === 'public' ? 'info' : collection.visibility === 'internal' ? 'brand' : 'neutral'}
+              variant="subtle"
+            >
+              {collection.visibility}
+            </Badge>
+          </>
+        }
+        description={collection.description || 'No detailed description specified for this knowledge shelf.'}
+        actions={
+          view.canManage && (
+            <Link to={routePaths.documentUpload}>
+              <Button variant="primary" size="sm" iconLeft={<Upload size={15} />}>
+                Upload Document
+              </Button>
+            </Link>
+          )
+        }
+      />
 
-            {view.detail.collection.tags && view.detail.collection.tags.length > 0 && (
-              <div className="collection-detail-tags" aria-label="Collection tags">
-                {view.detail.collection.tags.map((tag) => (
-                  <span key={tag} className="collection-tag-pill">
-                    #{tag}
-                  </span>
-                ))}
-              </div>
+      {/* KPI Stats Strip */}
+      <div className="cc-collection-kpi-grid">
+        <div className="cc-collection-kpi-card">
+          <span className="kpi-label">Total Documents</span>
+          <span className="kpi-value">{collection.documentCount}</span>
+        </div>
+        <div className="cc-collection-kpi-card">
+          <span className="kpi-label">Approved Knowledge</span>
+          <span className="kpi-value is-success">{collection.approvedCount}</span>
+        </div>
+        <div className="cc-collection-kpi-card">
+          <span className="kpi-label">Awaiting Review</span>
+          <span className="kpi-value is-warning">{collection.awaitingApprovalCount}</span>
+        </div>
+      </div>
+
+      {/* Section Tabs Navigation */}
+      <div className="cc-collection-tabs-wrap">
+        <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} variant="pill" />
+      </div>
+
+      {/* Tab 1: Documents in Collection */}
+      {activeTab === 'documents' && (
+        <section className="cc-collection-tab-pane" aria-labelledby="shelf-documents-heading">
+          <div className="cc-collection-docs-toolbar">
+            <SearchInput
+              placeholder="Search documents in this collection…"
+              value={docSearch}
+              onChange={(e) => setDocSearch(e.target.value)}
+              className="cc-collection-doc-search"
+            />
+            {view.canManage && (
+              <Link to={routePaths.documentUpload}>
+                <Button variant="primary" size="sm" iconLeft={<Plus size={15} />}>
+                  Add Document
+                </Button>
+              </Link>
             )}
-          </header>
+          </div>
 
-          <dl className="collection-detail-summary">
-            <div className="collection-detail-stat">
-              <dt>Documents</dt>
-              <dd>{view.detail.collection.documentCount}</dd>
-            </div>
-            <div className="collection-detail-stat">
-              <dt>Status</dt>
-              <dd style={{ textTransform: 'capitalize' }}>{view.detail.collection.status}</dd>
-            </div>
-            <div className="collection-detail-stat">
-              <dt>Visibility</dt>
-              <dd style={{ textTransform: 'capitalize' }}>{view.detail.collection.visibility}</dd>
-            </div>
-            <div className="collection-detail-stat">
-              <dt>Updated</dt>
-              <dd>{formatDate(view.detail.collection.updatedAt)}</dd>
-            </div>
-          </dl>
+          {filteredDocuments.length === 0 ? (
+            <EmptyState
+              icon={<Files size={32} />}
+              title={docSearch ? 'No matching documents' : 'Shelf is empty'}
+              description={
+                docSearch
+                  ? `No documents match "${docSearch}" in this collection.`
+                  : 'No documents have been uploaded to this knowledge shelf yet.'
+              }
+              action={
+                view.canManage && !docSearch ? (
+                  <Link to={routePaths.documentUpload}>
+                    <Button variant="primary" iconLeft={<Upload size={15} />}>
+                      Upload first document
+                    </Button>
+                  </Link>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="cc-collection-docs-list" role="list">
+              {filteredDocuments.map((doc) => (
+                <div key={doc.id} className="cc-collection-doc-row" role="listitem">
+                  <div className="cc-doc-row-left">
+                    <span className="cc-doc-format-pill">{doc.fileType.toUpperCase()}</span>
+                    <div className="cc-doc-row-details">
+                      <Link to={`${routePaths.documents}/${doc.id}`} className="cc-doc-row-name">
+                        {doc.name}
+                      </Link>
+                      <div className="cc-doc-row-meta">
+                        <span>Version {doc.version}</span>
+                        <span className="cc-meta-dot">·</span>
+                        <span>Uploaded by {doc.uploaderName || 'Staff'}</span>
+                        <span className="cc-meta-dot">·</span>
+                        <span>Updated {formatDate(doc.updatedAt)}</span>
+                      </div>
+                    </div>
+                  </div>
 
-          <p className="collection-detail-steward">
-            <span className="eyebrow">Steward</span>
-            <span className="collection-detail-steward-value">
-              {view.detail.collection.stewardGroup}
-              {view.detail.collection.owner && (
-                <> ({view.detail.collection.owner.email})</>
-              )}
-            </span>
-          </p>
-
-          <p className="collection-detail-access">
-            Documents in this shelf are controlled knowledge. Access is decided by
-            your role and permissions, not by the collection itself.
-          </p>
-
-          {view.canManage && (
-            <div className="collection-detail-actions">
-              {!deleting ? (
-                <button
-                  type="button"
-                  className="collections-button-danger"
-                  onClick={() => setDeleting(true)}
-                >
-                  Delete collection
-                </button>
-              ) : (
-                <div className="collections-confirm" role="alert" style={{ marginTop: 0 }}>
-                  <p className="eyebrow">Delete shelf</p>
-                  <p>Are you sure you want to permanently delete this collection?</p>
-                  {errorMessage && <p className="collections-field-error">{errorMessage}</p>}
-                  <div className="collections-confirm-actions">
-                    <button
-                      type="button"
-                      className="collections-button-danger"
-                      onClick={handleDelete}
-                      disabled={deleteSubmitting}
-                    >
-                      {deleteSubmitting ? 'Deleting…' : 'Yes, delete'}
-                    </button>
-                    <button
-                      type="button"
-                      className="collections-button-secondary"
-                      onClick={() => setDeleting(false)}
-                      disabled={deleteSubmitting}
-                    >
-                      Cancel
-                    </button>
+                  <div className="cc-doc-row-right">
+                    <StatusChip status={doc.status} label={documentStatusLabel(doc.status)} />
+                    <Link to={`${routePaths.documents}/${doc.id}`} className="cc-doc-row-view-btn">
+                      <Eye size={15} />
+                      <span>View</span>
+                    </Link>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           )}
-
-          <section className="collection-detail-documents" aria-labelledby="collection-documents-title">
-            <div className="collection-detail-documents-head">
-              <h2 id="collection-documents-title" className="collection-detail-documents-title">
-                Documents
-              </h2>
-              <p className="eyebrow">
-                {`${view.detail.documents.length.toString()} shown · Metadata only`}
-              </p>
-            </div>
-            <CollectionDocumentList detail={view.detail} />
-          </section>
-        </>
+        </section>
       )}
-    </section>
+
+      {/* Shelf Information & Details */}
+      {/* Tab 2: Shelf Information & Management */}
+      {activeTab === 'settings' && (
+        <section className="cc-collection-tab-pane" aria-labelledby="shelf-info-heading">
+          <div className="cc-shelf-info-grid">
+            <Card title="Shelf Specifications" className="cc-info-card">
+              <dl className="cc-spec-list">
+                <div className="cc-spec-row">
+                  <dt><Building2 size={15} /> Primary Department</dt>
+                  <dd>{collection.department?.name || 'Organization-wide (General)'}</dd>
+                </div>
+                <div className="cc-spec-row">
+                  <dt><User size={15} /> Lead Steward</dt>
+                  <dd>{collection.stewardGroup}</dd>
+                </div>
+                <div className="cc-spec-row">
+                  <dt><Shield size={15} /> Visibility Level</dt>
+                  <dd style={{ textTransform: 'capitalize' }}>{collection.visibility}</dd>
+                </div>
+                <div className="cc-spec-row">
+                  <dt><Calendar size={15} /> Created At</dt>
+                  <dd>{formatDate(collection.createdAt)}</dd>
+                </div>
+                <div className="cc-spec-row">
+                  <dt><Calendar size={15} /> Last Updated</dt>
+                  <dd>{formatDate(collection.updatedAt)}</dd>
+                </div>
+              </dl>
+            </Card>
+
+            <Card title="Topic Tags" className="cc-info-card">
+              {collection.tags && collection.tags.length > 0 ? (
+                <div className="cc-shelf-tag-cloud">
+                  {collection.tags.map((tag) => (
+                    <Badge key={tag} tone="brand" variant="subtle" size="md">
+                      #{tag}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <p className="cc-muted-text">No topic tags assigned to this collection.</p>
+              )}
+            </Card>
+          </div>
+
+          {view.canManage && (
+            <div className="cc-danger-zone-card">
+              <div className="cc-danger-info">
+                <h3>Delete Collection Shelf</h3>
+                <p>
+                  Permanently delete this collection. Any documents residing in this shelf will become
+                  unassigned. This action cannot be reversed.
+                </p>
+              </div>
+              <Button
+                variant="danger"
+                iconLeft={<Trash2 size={16} />}
+                onClick={() => setIsDeleteDialogOpen(true)}
+              >
+                Delete Shelf
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Delete Collection Confirmation Dialog */}
+      <ConfirmationDialog
+        isOpen={isDeleteDialogOpen}
+        title="Delete Knowledge Shelf?"
+        message={`Are you sure you want to permanently delete "${collection.name}"? Documents in this collection will not be destroyed, but their shelf organization will be removed.`}
+        confirmLabel={deleteSubmitting ? 'Deleting…' : 'Delete Collection'}
+        variant="danger"
+        isLoading={deleteSubmitting}
+        onConfirm={() => void handleDeleteConfirm()}
+        onClose={() => !deleteSubmitting && setIsDeleteDialogOpen(false)}
+      />
+    </PageContainer>
   )
 }
-
 export default CollectionDetailsPage

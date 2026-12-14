@@ -1,4 +1,5 @@
 import type { DragEvent, RefObject } from 'react'
+import { UploadCloud } from 'lucide-react'
 
 export interface UploadDropzoneProps {
   inputRef: RefObject<HTMLInputElement | null>
@@ -44,8 +45,8 @@ export function UploadDropzone({
       onDragOver={(event) => event.preventDefault()}
       onDrop={handleDrop}
     >
-      <span className="upload-dropzone-crest" aria-hidden="true">
-        <i /><i /><i />
+      <span className="upload-dropzone-icon" aria-hidden="true">
+        <UploadCloud size={32} />
       </span>
       <span className="upload-dropzone-title">
         {hasFile ? 'Replace this document' : 'Drop a document here or browse'}

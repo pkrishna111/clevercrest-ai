@@ -1,58 +1,44 @@
 import { useState, type FormEvent } from 'react'
 import {
   invitationMutationErrorMessage,
-  invitationStateLabel,
   validateInvitationEmail,
-  type Invitation,
   type InvitationMutationResult,
 } from '../membersApi'
 
 export interface InviteMemberPanelProps {
   /** Roles the viewer may offer, from the RBAC roles endpoint. */
   roles: readonly { id: string; name: string; is_system: boolean }[]
-  /** Invitations already outstanding or closed for this organization. */
-  invitations: readonly Invitation[]
+  /** Departments available for primary assignment. */
+  departments?: readonly { id: string; name: string }[]
   submitting: boolean
   /** Result of the last submission, so the panel can state what happened. */
   result: InvitationMutationResult | null
-  onSubmit: (input: { email: string; role_id: string }) => Promise<void>
-  onRevoke: (invitationId: string) => void
-  revokingInvitationId: string | null
+  onSubmit: (input: { email: string; role_id: string; department_id?: string | null }) => Promise<void>
+  onCancel?: () => void
 }
 
 /**
- * Invite form plus the organization's outstanding invitations.
+ * Invite member form for use inside the Invite Member drawer.
  *
- * Roles come from the backend, so nothing about the role set is assumed here and
- * a custom role created in Roles & Permissions can be offered without a code
- * change. Addresses that already have a pending invitation are shown in the list
- * below instead of being hidden, because the duplicate rejection is something the
- * administrator needs to be able to resolve: revoke, then invite again.
- *
- * The panel never claims an invitation was sent unless the backend confirmed it.
- * A 503 means the invitation exists but its email did not go out, and that
- * distinction is stated rather than smoothed over.
+ * Dedicated strictly to creating invitations. The invitations list is
+ * rendered separately in the Pending Invitations section on the Members page.
  */
 export function InviteMemberPanel({
   roles,
-  invitations,
+  departments = [],
   submitting,
   result,
   onSubmit,
-  onRevoke,
-  revokingInvitationId,
+  onCancel,
 }: InviteMemberPanelProps) {
   const [email, setEmail] = useState('')
   const [roleId, setRoleId] = useState('')
+  const [departmentId, setDepartmentId] = useState('')
   const [touched, setTouched] = useState(false)
 
   const emailError = touched ? validateInvitationEmail(email) : null
   const roleError = touched && roleId.length === 0 ? 'Choose a role to offer.' : null
   const formInvalid = emailError !== null || roleError !== null
-
-  const pending = invitations.filter(
-    (invitation) => invitation.state === 'pending',
-  )
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -62,31 +48,23 @@ export function InviteMemberPanel({
       return
     }
 
-    await onSubmit({ email: email.trim(), role_id: roleId })
+    await onSubmit({
+      email: email.trim(),
+      role_id: roleId,
+      department_id: departmentId ? departmentId : null,
+    })
 
-    // Only clear the form once the submission actually succeeded, so a refused
-    // invitation can be corrected and retried without retyping the address.
+    // Reset fields upon successful submission
     setEmail('')
     setRoleId('')
+    setDepartmentId('')
     setTouched(false)
   }
 
   return (
-    <section
-      className="foundation-card members-panel"
-      aria-labelledby="members-invite-title"
-    >
-      <div className="stat-card-top">
-        <span className="card-index">01</span>
-        <p className="eyebrow">Invitation</p>
-      </div>
-
-      <h2 id="members-invite-title" className="stat-card-title">
-        Invite a member
-      </h2>
-      <p className="members-hint">
-        The invitee receives a single-use link by email. Accepting it creates or
-        reactivates their membership with the role chosen here.
+    <div className="members-invite-drawer-content">
+      <p className="members-hint" style={{ marginTop: 0, marginBottom: 'var(--space-4)' }}>
+        The invitee receives a single-use link by email. Accepting it creates or reactivates their membership with the role and department chosen below.
       </p>
 
       <form className="members-form" onSubmit={handleSubmit} noValidate>
@@ -108,6 +86,7 @@ export function InviteMemberPanel({
             aria-describedby={
               emailError !== null ? 'invite-email-error' : 'invite-email-hint'
             }
+            placeholder="colleague@example.com"
           />
           {emailError !== null ? (
             <p className="members-field-error" id="invite-email-error">
@@ -150,16 +129,48 @@ export function InviteMemberPanel({
             </p>
           ) : (
             <p className="members-hint" id="invite-role-hint">
-              The invited role is applied when the invitation is accepted. Only
-              an organization owner may offer the owner role.
+              The invited role is applied when the invitation is accepted.
             </p>
           )}
         </div>
 
-        <div className="members-form-actions">
+        <div className="members-field">
+          <label className="members-label" htmlFor="invite-department">
+            Primary department (optional)
+          </label>
+          <select
+            id="invite-department"
+            className="members-role-select"
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+            disabled={submitting}
+          >
+            <option value="">No department (unassigned)</option>
+            {departments.map((dept) => (
+              <option key={dept.id} value={dept.id}>
+                {dept.name}
+              </option>
+            ))}
+          </select>
+          <p className="members-hint" id="invite-department-hint">
+            The member will be assigned to this department as primary upon accepting the invitation.
+          </p>
+        </div>
+
+        <div className="members-form-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', marginTop: 'var(--space-5)' }}>
+          {onCancel && (
+            <button
+              type="button"
+              className="cc-btn cc-btn-ghost cc-btn-md"
+              onClick={onCancel}
+              disabled={submitting}
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="submit"
-            className="members-button-primary"
+            className="cc-btn cc-btn-primary cc-btn-md"
             disabled={submitting || formInvalid || roles.length === 0}
           >
             {submitting ? 'Sending invitation…' : 'Send invitation'}
@@ -167,22 +178,12 @@ export function InviteMemberPanel({
         </div>
       </form>
 
-      {result && result.kind === 'success' && (
-        <div
-          className="members-notice members-notice-success"
-          role="status"
-          aria-live="polite"
-        >
-          <p className="eyebrow">Invitation sent</p>
-          <p>{result.message}</p>
-        </div>
-      )}
-
       {result && result.kind !== 'success' && (
         <div
           className="members-notice members-notice-error"
           role="alert"
           aria-live="assertive"
+          style={{ marginTop: 'var(--space-4)' }}
         >
           <p className="eyebrow">
             {result.kind === 'conflict'
@@ -197,62 +198,8 @@ export function InviteMemberPanel({
           </p>
         </div>
       )}
-
-      <div className="members-invitations">
-        <h3 className="members-subheading">Invitations</h3>
-
-        {invitations.length === 0 ? (
-          <p className="members-hint">No invitations have been issued yet.</p>
-        ) : (
-          <ul className="members-invitation-list">
-            {invitations.map((invitation) => (
-              <li className="members-invitation" key={invitation.id}>
-                <div className="members-invitation-body">
-                  <p className="members-invitation-email">{invitation.email}</p>
-                  <p className="members-hint">
-                    {invitation.role_name}
-                    {invitation.invited_by_email
-                      ? ` · invited by ${invitation.invited_by_email}`
-                      : ''}
-                    {invitation.state === 'pending'
-                      ? ` · expires ${invitation.expires_at.slice(0, 10)}`
-                      : ''}
-                  </p>
-                </div>
-
-                <div className="members-invitation-actions">
-                  <span
-                    className={`members-invitation-state members-invitation-state-${invitation.state}`}
-                  >
-                    {invitationStateLabel(invitation.state)}
-                  </span>
-
-                  {invitation.state === 'pending' && (
-                    <button
-                      type="button"
-                      className="members-action members-action-danger"
-                      onClick={() => onRevoke(invitation.id)}
-                      disabled={revokingInvitationId === invitation.id}
-                      aria-label={`Revoke the invitation for ${invitation.email}`}
-                    >
-                      {revokingInvitationId === invitation.id
-                        ? 'Revoking…'
-                        : 'Revoke'}
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {pending.length === 0 && invitations.length > 0 && (
-          <p className="members-hint">
-            There are no pending invitations. An address can be invited again
-            once its previous invitation has been accepted, revoked or has expired.
-          </p>
-        )}
-      </div>
-    </section>
+    </div>
   )
 }
+
+export default InviteMemberPanel

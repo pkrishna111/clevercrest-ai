@@ -1,262 +1,406 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
-  CheckCircle2,
-  Clock,
   Layers,
+  Clock,
   Loader2,
-  RefreshCw,
-  Search,
-  ShieldAlert,
-  X,
+  CheckCircle2,
   XCircle,
+  RefreshCw,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react'
 import { routePaths } from '../../app/router/routes'
+import { useActiveOrg } from '../../app/auth/ActiveOrgContext'
 import {
   getProcessingJobs,
   retryProcessingJob,
   type ProcessingJob,
+  type ProcessingStage,
 } from './processingJobsApi'
 import { ProcessingJobsTable } from './components/ProcessingJobsTable'
+import {
+  PageContainer,
+  PageHeader,
+  Button,
+  SearchInput,
+  Select,
+  SegmentedControl,
+  EmptyState,
+  Alert,
+  Drawer,
+  StatusChip,
+  Badge,
+  ConfirmationDialog,
+  StageStepper,
+  Skeleton,
+  KnowledgeFilterBar,
+  type StageStep,
+  type StageStepState,
+} from '../../components/ui'
+import { useToast } from '../../components/ui/useToast'
 
 type StatusFilter = 'all' | 'pending' | 'running' | 'completed' | 'failed'
 
-type ProcessingJobsRenderState =
-  | { kind: 'loading' }
-  | {
-      kind: 'success'
-      jobs: ProcessingJob[]
-      total: number
-      queuedCount: number
-      runningCount: number
-      completedCount: number
-      failedCount: number
-    }
-  | { kind: 'forbidden'; message: string }
-  | { kind: 'error'; message: string }
+function formatDateTime(iso: string | null): string {
+  if (!iso) return '—'
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return iso
+  }
+}
+
+function calculateDuration(startedAt: string | null, completedAt: string | null): string | null {
+  if (!startedAt) return null
+  const start = new Date(startedAt).getTime()
+  const end = completedAt ? new Date(completedAt).getTime() : Date.now()
+  const diffSec = Math.max(0, Math.round((end - start) / 1000))
+  if (diffSec < 60) return `${diffSec}s`
+  const min = Math.floor(diffSec / 60)
+  const sec = diffSec % 60
+  return `${min}m ${sec}s`
+}
 
 export function ProcessingJobsPage() {
-  const [state, setState] = useState<ProcessingJobsRenderState>({ kind: 'loading' })
+  const toast = useToast()
+  const { activeOrg, loading: orgLoading } = useActiveOrg()
+
+  const [jobs, setJobs] = useState<ProcessingJob[]>([])
+  const [loading, setLoading] = useState(true)
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  // Filter toolbar state
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [searchQuery, setSearchQuery] = useState<string>('')
-  const [retryingJobId, setRetryingJobId] = useState<string | null>(null)
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [reloadIndex, setReloadIndex] = useState(0)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [collectionFilter, setCollectionFilter] = useState('')
 
-  const handleRefresh = useCallback(() => {
-    setState({ kind: 'loading' })
-    setReloadIndex((prev) => prev + 1)
-  }, [])
-
+  // Debounce search 350ms
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery)
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
+
+  // Drawer / Inspection state
+  const [inspectedJob, setInspectedJob] = useState<ProcessingJob | null>(null)
+
+  // Retry Confirmation State
+  const [retryingJob, setRetryingJob] = useState<ProcessingJob | null>(null)
+  const [submittingRetry, setSubmittingRetry] = useState(false)
+
+  // Polling tracker
+  const isFetchingRef = useRef(false)
+
+  // Initial load and reload key trigger
+  useEffect(() => {
+    if (!activeOrg || orgLoading) return
     let cancelled = false
+
     void (async () => {
-      const result = await getProcessingJobs(statusFilter === 'all' ? undefined : statusFilter)
+      setLoading(true)
+      const res = await getProcessingJobs(undefined, activeOrg.id)
       if (cancelled) return
-      if (result.kind === 'success') {
-        setState({
-          kind: 'success',
-          jobs: result.jobs,
-          total: result.total,
-          queuedCount: result.queuedCount,
-          runningCount: result.runningCount,
-          completedCount: result.completedCount,
-          failedCount: result.failedCount,
-        })
-      } else if (result.kind === 'forbidden') {
-        setState({ kind: 'forbidden', message: result.message })
+      setLoading(false)
+      setHasLoadedOnce(true)
+
+      if (res.kind === 'success') {
+        setJobs(res.jobs)
+        setLastRefreshedAt(new Date().toLocaleTimeString())
+        setError(null)
+      } else if (res.kind === 'forbidden') {
+        setError(res.message || 'You do not have permission to view processing jobs.')
       } else {
-        setState({
-          kind: 'error',
-          message: 'message' in result ? result.message : 'Could not load processing jobs.',
-        })
+        setError('Failed to load processing jobs.')
       }
     })()
+
     return () => {
       cancelled = true
     }
-  }, [statusFilter, reloadIndex])
+  }, [activeOrg, orgLoading, reloadKey])
 
-  const handleRetry = async (jobId: string) => {
-    setRetryingJobId(jobId)
-    setActionError(null)
-    setActionSuccess(null)
+  // Derive counts from actual jobs dataset
+  const metrics = useMemo(() => {
+    let queued = 0
+    let running = 0
+    let completed = 0
+    let failed = 0
 
-    const res = await retryProcessingJob(jobId)
-    setRetryingJobId(null)
+    for (const j of jobs) {
+      if (j.status === 'pending' || j.status === 'retry') {
+        queued++
+      } else if (
+        j.status === 'processing' ||
+        j.status === 'ocr' ||
+        j.status === 'chunking' ||
+        j.status === 'embedding'
+      ) {
+        running++
+      } else if (j.status === 'completed') {
+        completed++
+      } else if (j.status === 'failed') {
+        failed++
+      }
+    }
+
+    return { total: jobs.length, queued, running, completed, failed }
+  }, [jobs])
+
+  // Smart polling: poll silently every 10s while jobs are active, stop when all jobs reach terminal states
+  useEffect(() => {
+    const hasActiveJobs = metrics.queued > 0 || metrics.running > 0
+    if (!hasActiveJobs || !activeOrg) return
+
+    const timer = window.setInterval(async () => {
+      if (isFetchingRef.current) return
+      isFetchingRef.current = true
+      const res = await getProcessingJobs(undefined, activeOrg.id)
+      isFetchingRef.current = false
+      if (res.kind === 'success') {
+        setJobs(res.jobs)
+        setLastRefreshedAt(new Date().toLocaleTimeString())
+      }
+    }, 10000)
+
+    return () => {
+      clearInterval(timer)
+    }
+  }, [metrics.queued, metrics.running, activeOrg])
+
+  // Available collections for dropdown filter
+  const availableCollections = useMemo(() => {
+    const map = new Map<string, string>()
+    jobs.forEach((j) => {
+      if (j.collectionId && j.collectionName) {
+        map.set(j.collectionId, j.collectionName)
+      }
+    })
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]))
+  }, [jobs])
+
+  // Filtered dataset
+  const filteredJobs = useMemo(() => {
+    let list = jobs
+
+    if (statusFilter === 'pending') {
+      list = list.filter((j) => j.status === 'pending' || j.status === 'retry')
+    } else if (statusFilter === 'running') {
+      list = list.filter(
+        (j) =>
+          j.status === 'processing' ||
+          j.status === 'ocr' ||
+          j.status === 'chunking' ||
+          j.status === 'embedding',
+      )
+    } else if (statusFilter === 'completed') {
+      list = list.filter((j) => j.status === 'completed')
+    } else if (statusFilter === 'failed') {
+      list = list.filter((j) => j.status === 'failed')
+    }
+
+    if (collectionFilter) {
+      list = list.filter((j) => j.collectionId === collectionFilter)
+    }
+
+    if (debouncedSearch.trim()) {
+      const q = debouncedSearch.toLowerCase().trim()
+      list = list.filter(
+        (j) =>
+          j.documentName.toLowerCase().includes(q) ||
+          j.collectionName.toLowerCase().includes(q) ||
+          j.fileType.toLowerCase().includes(q) ||
+          j.version.toLowerCase().includes(q) ||
+          j.currentStage.toLowerCase().includes(q),
+      )
+    }
+
+    return list
+  }, [jobs, statusFilter, collectionFilter, debouncedSearch])
+
+  // Retry handler
+  const handleConfirmRetry = async () => {
+    if (!retryingJob || !activeOrg) return
+
+    setSubmittingRetry(true)
+    const res = await retryProcessingJob(retryingJob.id, activeOrg.id)
+    setSubmittingRetry(false)
 
     if (res.kind === 'success') {
-      setActionSuccess('Processing job retry scheduled successfully.')
-      handleRefresh()
+      toast.success('Processing job retry scheduled successfully.')
+      setRetryingJob(null)
+      // Update inspected job if open
+      if (inspectedJob && inspectedJob.id === retryingJob.id) {
+        setInspectedJob(res.job)
+      }
+      setReloadKey((k) => k + 1)
     } else {
-      setActionError(res.message || 'Failed to schedule job retry.')
+      toast.error(res.message || 'Failed to retry processing job.')
     }
   }
 
-  // Filter jobs by real-time search query
-  const filteredJobs = useMemo(() => {
-    if (state.kind !== 'success') return []
-    if (!searchQuery.trim()) return state.jobs
-    const q = searchQuery.toLowerCase().trim()
-    return state.jobs.filter((j) => {
-      return (
-        j.documentName.toLowerCase().includes(q) ||
-        j.collectionName.toLowerCase().includes(q) ||
-        j.fileType.toLowerCase().includes(q) ||
-        j.version.toLowerCase().includes(q) ||
-        j.currentStage.toLowerCase().includes(q)
-      )
+  // Convert job stages to StageStepper steps
+  const stepperSteps = useMemo<StageStep[]>(() => {
+    if (!inspectedJob) return []
+
+    const stageMap: Record<string, ProcessingStage> = {}
+    ;(inspectedJob.stages || []).forEach((st) => {
+      stageMap[st.id] = st
     })
-  }, [state, searchQuery])
+
+    const standardStages: { id: string; label: string; desc: string }[] = [
+      { id: 'upload', label: '1. Upload', desc: 'Document version binary verified & stored' },
+      { id: 'extract', label: '2. Extract', desc: 'Text & metadata extraction (OCR parsing)' },
+      { id: 'chunk', label: '3. Chunk', desc: 'Deterministic structure-aware chunking' },
+      { id: 'embed', label: '4. Embed', desc: 'Dense vector embeddings generated' },
+      { id: 'index', label: '5. Index', desc: 'Vectors & keyword inverted indexes synchronized' },
+      { id: 'ready', label: '6. Knowledge Ready', desc: 'Fully queryable by AI Assistant' },
+    ]
+
+    return standardStages.map((st) => {
+      const live = stageMap[st.id]
+      let stepState: StageStepState = 'upcoming'
+
+      if (live) {
+        stepState = live.state as StageStepState
+      } else if (inspectedJob.status === 'completed') {
+        stepState = 'completed'
+      }
+
+      return {
+        id: st.id,
+        label: st.label,
+        state: stepState,
+        description: st.desc,
+      }
+    })
+  }, [inspectedJob])
 
   return (
-    <section className="processing-jobs-page" aria-labelledby="processing-jobs-title">
-      <header className="processing-jobs-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-          <div>
-            <p className="eyebrow">Document Intelligence Operations</p>
-            <h1 id="processing-jobs-title" className="processing-jobs-title">Processing Jobs</h1>
+    <PageContainer className="processing-jobs-page">
+      <PageHeader
+        eyebrow="Operations & Ingestion Engine"
+        title="Processing Jobs"
+        description="Monitor multi-stage document extraction, chunking, embedding, and knowledge readiness."
+        showCrestDivider
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {lastRefreshedAt && (
+              <span
+                style={{
+                  fontSize: 'var(--font-size-metadata)',
+                  color: 'var(--color-muted)',
+                  marginRight: 'var(--space-1)',
+                }}
+              >
+                Updated {lastRefreshedAt}
+              </span>
+            )}
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setReloadKey((k) => k + 1)}
+              disabled={loading}
+              iconLeft={<RefreshCw size={15} />}
+            >
+              Refresh
+            </Button>
           </div>
-          <button
-            type="button"
-            className="upload-button-secondary"
-            onClick={handleRefresh}
-            disabled={state.kind === 'loading'}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', alignSelf: 'flex-start' }}
-          >
-            <RefreshCw size={15} />
-            <span>Refresh</span>
-          </button>
-        </div>
-        <p className="processing-jobs-subheading">
-          Every approved document version moves through a multi-stage deterministic processing engine
-          (Extract, Chunk, Embed, Index) before becoming accessible organizational knowledge.
-        </p>
-      </header>
+        }
+      />
 
-      {/* Action Feedback Notices */}
-      {actionSuccess && (
-        <div className="collections-notice collections-notice-success" role="status" style={{ margin: 'var(--space-3) 0 var(--space-4)' }}>
-          <p className="eyebrow">Success</p>
-          <p>{actionSuccess}</p>
-        </div>
+      {error && (
+        <Alert tone="error" style={{ marginBottom: 'var(--space-4)' }}>
+          {error}
+        </Alert>
       )}
 
-      {actionError && (
-        <div className="collections-notice collections-notice-error" role="alert" style={{ margin: 'var(--space-3) 0 var(--space-4)' }}>
-          <p className="eyebrow">Error</p>
-          <p>{actionError}</p>
-        </div>
-      )}
-
-      {/* Loading State */}
-      {state.kind === 'loading' && (
-        <div className="processing-jobs-state" role="status" aria-live="polite">
-          <p>Loading processing queue and operational metrics…</p>
-        </div>
-      )}
-
-      {/* Forbidden State */}
-      {state.kind === 'forbidden' && (
-        <div
-          className="foundation-card"
-          role="alert"
-          style={{
-            maxWidth: '38rem',
-            padding: 'var(--space-6)',
-            borderLeft: '4px solid var(--color-critical)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'var(--color-critical)', marginBottom: 'var(--space-3)' }}>
-            <ShieldAlert size={22} />
-            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>Restricted Access</h2>
-          </div>
-          <p style={{ color: 'var(--color-muted)', lineHeight: 1.6, marginBottom: 'var(--space-4)' }}>
-            {state.message || 'You do not have permission to view processing jobs in this organization.'}
-          </p>
-          <Link to={routePaths.documents} className="upload-button-secondary">
-            ← Back to documents
-          </Link>
-        </div>
-      )}
-
-      {/* Error State */}
-      {state.kind === 'error' && (
-        <div className="processing-jobs-state processing-jobs-state-error" role="alert" aria-live="assertive">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 'var(--space-2)' }}>
-            <AlertCircle size={18} />
-            <p className="eyebrow" style={{ margin: 0 }}>Unavailable</p>
-          </div>
-          <p>{state.message || 'Processing jobs could not be loaded. Please verify your connection or sign out.'}</p>
-        </div>
-      )}
-
-      {/* Success State */}
-      {state.kind === 'success' && (
-        <>
-          {/* Operational KPI Metric Summary Cards */}
-          <div className="processing-metrics-grid" role="region" aria-label="Operational job statistics">
+      {/* 5 KPI Summary Cards (Coordinated Skeleton on Initial Load) */}
+      <div className="processing-metrics-grid">
+        {loading && !hasLoadedOnce ? (
+          <>
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="processing-kpi-card is-loading">
+                <div className="processing-kpi-head">
+                  <Skeleton height="0.875rem" width="4.5rem" />
+                  <Skeleton variant="circular" width="1.25rem" height="1.25rem" />
+                </div>
+                <Skeleton height="2rem" width="3rem" style={{ margin: 'var(--space-2) 0' }} />
+                <Skeleton height="0.75rem" width="6.5rem" />
+              </div>
+            ))}
+          </>
+        ) : (
+          <>
             <button
               type="button"
               className={`processing-kpi-card ${statusFilter === 'all' ? 'is-active' : ''}`}
               onClick={() => setStatusFilter('all')}
-              title="Show all jobs"
+              title="Show All Jobs"
             >
               <div className="processing-kpi-head">
                 <span className="processing-kpi-label">Total Jobs</span>
-                <Layers size={16} className="processing-kpi-icon" />
+                <Layers size={16} style={{ color: 'var(--color-muted)' }} />
               </div>
-              <span className="processing-kpi-val">{state.total}</span>
+              <span className="processing-kpi-val">{metrics.total}</span>
               <span className="processing-kpi-sub">Across all statuses</span>
             </button>
 
             <button
               type="button"
               className={`processing-kpi-card ${statusFilter === 'pending' ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter('pending')}
-              title="Filter by queued jobs"
+              onClick={() => setStatusFilter(statusFilter === 'pending' ? 'all' : 'pending')}
+              title="Filter by Queued"
             >
               <div className="processing-kpi-head">
                 <span className="processing-kpi-label">Queued</span>
-                <Clock size={16} className="processing-kpi-icon" style={{ color: 'var(--color-clay)' }} />
+                <Clock size={16} style={{ color: 'var(--color-clay)' }} />
               </div>
               <span className="processing-kpi-val" style={{ color: 'var(--color-clay)' }}>
-                {state.queuedCount}
+                {metrics.queued}
               </span>
-              <span className="processing-kpi-sub">Pending pipeline execution</span>
+              <span className="processing-kpi-sub">Awaiting worker execution</span>
             </button>
 
             <button
               type="button"
               className={`processing-kpi-card ${statusFilter === 'running' ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter('running')}
-              title="Filter by in-progress jobs"
+              onClick={() => setStatusFilter(statusFilter === 'running' ? 'all' : 'running')}
+              title="Filter by In Progress"
             >
               <div className="processing-kpi-head">
                 <span className="processing-kpi-label">In Progress</span>
-                <Loader2 size={16} className="processing-kpi-icon" style={{ color: 'var(--color-sage)' }} />
+                <Loader2 size={16} style={{ color: 'var(--color-brand)' }} />
               </div>
-              <span className="processing-kpi-val" style={{ color: 'var(--color-sage)' }}>
-                {state.runningCount}
+              <span className="processing-kpi-val" style={{ color: 'var(--color-brand)' }}>
+                {metrics.running}
               </span>
-              <span className="processing-kpi-sub">Extracting, chunking & indexing</span>
+              <span className="processing-kpi-sub">Extracting & indexing</span>
             </button>
 
             <button
               type="button"
               className={`processing-kpi-card ${statusFilter === 'completed' ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter('completed')}
-              title="Filter by completed jobs"
+              onClick={() => setStatusFilter(statusFilter === 'completed' ? 'all' : 'completed')}
+              title="Filter by Completed"
             >
               <div className="processing-kpi-head">
                 <span className="processing-kpi-label">Completed</span>
-                <CheckCircle2 size={16} className="processing-kpi-icon" style={{ color: 'var(--color-success)' }} />
+                <CheckCircle2 size={16} style={{ color: 'var(--color-success)' }} />
               </div>
               <span className="processing-kpi-val" style={{ color: 'var(--color-success)' }}>
-                {state.completedCount}
+                {metrics.completed}
               </span>
               <span className="processing-kpi-sub">Knowledge ready</span>
             </button>
@@ -264,101 +408,237 @@ export function ProcessingJobsPage() {
             <button
               type="button"
               className={`processing-kpi-card ${statusFilter === 'failed' ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter('failed')}
-              title="Filter by failed jobs"
+              onClick={() => setStatusFilter(statusFilter === 'failed' ? 'all' : 'failed')}
+              title="Filter by Failed"
             >
               <div className="processing-kpi-head">
                 <span className="processing-kpi-label">Failed</span>
-                <XCircle size={16} className="processing-kpi-icon" style={{ color: 'var(--color-critical)' }} />
+                <XCircle size={16} style={{ color: 'var(--color-critical)' }} />
               </div>
               <span className="processing-kpi-val" style={{ color: 'var(--color-critical)' }}>
-                {state.failedCount}
+                {metrics.failed}
               </span>
-              <span className="processing-kpi-sub">Require retry or remediation</span>
+              <span className="processing-kpi-sub">Requires retry</span>
             </button>
-          </div>
+          </>
+        )}
+      </div>
 
-          {/* Search & Status Tab Toolbar */}
-          <div className="processing-toolbar">
-            <div className="processing-search-box">
-              <Search size={15} className="processing-search-icon" />
-              <input
-                type="text"
-                className="processing-search-input"
-                placeholder="Search jobs by document name, collection, or stage…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search processing jobs"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  className="processing-search-clear"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search query"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-
-            <div className="documents-filters" role="group" aria-label="Filter jobs by status">
-              {(
-                [
-                  ['all', 'All'],
-                  ['pending', 'Queued'],
-                  ['running', 'In Progress'],
-                  ['completed', 'Completed'],
-                  ['failed', 'Failed'],
-                ] as const
-              ).map(([filterKey, label]) => (
-                <button
-                  key={filterKey}
-                  type="button"
-                  className={`documents-filter-btn ${statusFilter === filterKey ? 'is-active' : ''}`}
-                  onClick={() => setStatusFilter(filterKey as StatusFilter)}
-                >
-                  {label}
-                </button>
+      {/* Filter Toolbar — Shared KnowledgeFilterBar */}
+      <KnowledgeFilterBar
+        search={
+          <SearchInput
+            placeholder="Search by document name, collection, or stage…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery('')}
+          />
+        }
+        statusFilter={
+          <SegmentedControl<StatusFilter>
+            value={statusFilter}
+            onChange={(val) => setStatusFilter(val)}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'pending', label: 'Queued' },
+              { value: 'running', label: 'In Progress' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'failed', label: 'Failed' },
+            ]}
+          />
+        }
+        filter={
+          availableCollections.length > 0 ? (
+            <Select
+              value={collectionFilter}
+              onChange={(e) => setCollectionFilter(e.target.value)}
+              aria-label="Filter by collection"
+            >
+              <option value="">All Collections</option>
+              {availableCollections.map(([colId, colName]) => (
+                <option key={colId} value={colId}>
+                  {colName}
+                </option>
               ))}
+            </Select>
+          ) : undefined
+        }
+        actions={
+          (statusFilter !== 'all' || collectionFilter || searchQuery) ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setStatusFilter('all')
+                setCollectionFilter('')
+                setSearchQuery('')
+              }}
+            >
+              Clear filters
+            </Button>
+          ) : undefined
+        }
+        count={
+          loading && !hasLoadedOnce ? (
+            <Skeleton height="1.125rem" width="4rem" />
+          ) : (
+            <span className="processing-count">
+              {filteredJobs.length} {filteredJobs.length === 1 ? 'job' : 'jobs'}
+            </span>
+          )
+        }
+      />
+
+      {/* Processing Jobs Data Table */}
+      <ProcessingJobsTable
+        jobs={filteredJobs}
+        isLoading={loading}
+        onSelectJob={(job) => {
+          setInspectedJob(job)
+        }}
+        onRetry={(job) => setRetryingJob(job)}
+        emptyState={
+          <EmptyState
+            title={
+              debouncedSearch || statusFilter !== 'all' || collectionFilter
+                ? 'No matching processing jobs'
+                : 'No processing jobs on file'
+            }
+            description={
+              debouncedSearch || statusFilter !== 'all' || collectionFilter
+                ? 'Try adjusting your search query, status, or collection filter.'
+                : 'Approved document versions will automatically initialize jobs here.'
+            }
+            action={
+              <Link to={routePaths.approvalQueue} style={{ textDecoration: 'none' }}>
+                <Button variant="secondary">Go to Approval Queue</Button>
+              </Link>
+            }
+          />
+        }
+      />
+
+      {/* RIGHT-SIDE DRAWER: Lifecycle Stepper & Diagnostics */}
+      <Drawer
+        isOpen={Boolean(inspectedJob)}
+        onClose={() => {
+          setInspectedJob(null)
+        }}
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {inspectedJob?.documentName}
+            </span>
+            <Badge tone="brand" size="sm" variant="outline">
+              {inspectedJob?.version}
+            </Badge>
+          </div>
+        }
+        subtitle={`Collection: ${inspectedJob?.collectionName}`}
+        width={560}
+      >
+        {inspectedJob && (
+          <div className="processing-drawer-body">
+            {/* Metadata Summary */}
+            <div className="processing-drawer-meta-grid">
+              <div>
+                <div className="processing-drawer-meta-label">Job ID</div>
+                <div className="processing-drawer-meta-val">{inspectedJob.id.slice(0, 8)}…</div>
+              </div>
+              <div>
+                <div className="processing-drawer-meta-label">Current Status</div>
+                <StatusChip status={inspectedJob.status} />
+              </div>
+              <div>
+                <div className="processing-drawer-meta-label">Started</div>
+                <div className="processing-drawer-meta-val">
+                  {formatDateTime(inspectedJob.startedAt)}
+                </div>
+              </div>
+              <div>
+                <div className="processing-drawer-meta-label">Execution Duration</div>
+                <div className="processing-drawer-meta-val">
+                  {calculateDuration(inspectedJob.startedAt, inspectedJob.completedAt) || '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* Failure Diagnostics Box */}
+            {inspectedJob.status === 'failed' && (
+              <div className="processing-diagnostics-card">
+                <div className="processing-diagnostics-head">
+                  <AlertTriangle size={16} />
+                  <span>Worker Execution Failure</span>
+                </div>
+                <p
+                  style={{
+                    fontSize: 'var(--font-size-metadata)',
+                    color: 'var(--color-critical)',
+                    margin: '0 0 var(--space-2)',
+                  }}
+                >
+                  Stage:{' '}
+                  <strong>{inspectedJob.currentStage.toUpperCase()}</strong>
+                </p>
+                {inspectedJob.errorMessage && (
+                  <pre className="processing-diagnostics-text">
+                    {inspectedJob.errorMessage}
+                  </pre>
+                )}
+                {inspectedJob.canRetry && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setRetryingJob(inspectedJob)}
+                    iconLeft={<RotateCcw size={13} />}
+                    style={{ marginTop: 'var(--space-3)' }}
+                  >
+                    Retry Failed Job
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* 6-Stage Lifecycle Stepper */}
+            <div>
+              <h3
+                style={{
+                  fontSize: 'var(--font-size-body)',
+                  fontWeight: 600,
+                  margin: '0 0 var(--space-3) 0',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                Deterministic Ingestion Pipeline
+              </h3>
+              <StageStepper steps={stepperSteps} orientation="vertical" />
             </div>
           </div>
+        )}
+      </Drawer>
 
-          {/* Jobs Table or Empty State */}
-          {filteredJobs.length === 0 ? (
-            <div className="processing-jobs-empty">
-              <p className="eyebrow">No jobs found</p>
-              <p>
-                {searchQuery
-                  ? `No processing jobs matched the search query "${searchQuery}".`
-                  : 'No processing jobs found for the selected filter.'}
-              </p>
-              {searchQuery && (
-                <button
-                  type="button"
-                  className="upload-button-secondary"
-                  onClick={() => setSearchQuery('')}
-                  style={{ marginTop: 'var(--space-2)' }}
-                >
-                  Clear search
-                </button>
-              )}
-            </div>
-          ) : (
-            <ProcessingJobsTable
-              jobs={filteredJobs}
-              onRetry={handleRetry}
-              retryingJobId={retryingJobId}
-            />
-          )}
-
-          <p className="processing-jobs-footnote">
-            CleverCrest Processing Engine — Document processing executes multi-stage extraction,
-            normalization, and structure-aware chunking with deterministic provenance tracking.
-          </p>
-        </>
-      )}
-    </section>
+      {/* CONFIRMATION DIALOG: Retry Job */}
+      <ConfirmationDialog
+        isOpen={Boolean(retryingJob)}
+        onClose={() => setRetryingJob(null)}
+        onConfirm={handleConfirmRetry}
+        title="Retry Processing Job"
+        message={
+          <div>
+            <p style={{ margin: '0 0 var(--space-2) 0' }}>
+              Are you sure you want to retry the processing pipeline for{' '}
+              <strong>{retryingJob?.documentName}</strong> ({retryingJob?.version})?
+            </p>
+            <p style={{ margin: 0, fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+              This will reset the job status to queued and re-execute extraction, chunking, and embedding.
+            </p>
+          </div>
+        }
+        variant="warning"
+        isLoading={submittingRetry}
+        confirmLabel="Confirm Retry"
+      />
+    </PageContainer>
   )
 }
 

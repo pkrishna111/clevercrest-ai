@@ -150,6 +150,13 @@ class Collection(Base):
         passive_deletes=True,
     )
 
+    shared_departments: Mapped[list["CollectionDepartmentShare"]] = relationship(
+        "CollectionDepartmentShare",
+        back_populates="collection",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return (
             f"<Collection(id={self.id!r}, name={self.name!r}, "

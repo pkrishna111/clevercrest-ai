@@ -39,6 +39,7 @@ class OrganizationSummaryResponse(BaseModel):
     name: str
     slug: str
     status: str
+    logo_url: str | None = None
     role_id: str
     role_name: str
     role_is_system: bool

@@ -155,6 +155,7 @@ async function resolveTenantId(preferredOrganizationId?: string): Promise<string
 export async function getApprovalQueue(
   statusFilter?: string,
   preferredOrgId?: string,
+  limit?: number,
 ): Promise<GetApprovalQueueResult> {
   try {
     const orgId = await resolveTenantId(preferredOrgId)
@@ -162,7 +163,11 @@ export async function getApprovalQueue(
       return { kind: 'error', status: 404, message: 'No organization found.' }
     }
 
-    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : ''
+    const params = new URLSearchParams()
+    if (statusFilter) params.set('status', statusFilter)
+    if (limit !== undefined) params.set('limit', String(limit))
+    const queryStr = params.toString()
+    const query = queryStr ? `?${queryStr}` : ''
     const response = await fetch(`${apiBaseUrl}/organizations/${orgId}/approval-queue${query}`, {
       method: 'GET',
       credentials: 'include',

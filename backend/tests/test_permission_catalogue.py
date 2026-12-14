@@ -102,11 +102,45 @@ class PermissionCatalogueParityTests(unittest.TestCase):
             set(SYSTEM_ROLE_PERMISSION_NAMES),
         )
 
-    def test_owner_and_admin_receive_every_permission(self) -> None:
+    def test_owner_receives_every_permission(self) -> None:
         every = {name for name, _ in PERMISSION_CATALOGUE}
-
         self.assertEqual(set(SYSTEM_ROLE_PERMISSION_NAMES["owner"]), every)
-        self.assertEqual(set(SYSTEM_ROLE_PERMISSION_NAMES["admin"]), every)
+        self.assertEqual(len(SYSTEM_ROLE_PERMISSION_NAMES["owner"]), 24)
+
+    def test_admin_receives_all_permissions_except_org_and_roles_manage(self) -> None:
+        expected = {
+            name for name, _ in PERMISSION_CATALOGUE
+            if name not in ("organization.manage", "roles.manage")
+        }
+        self.assertEqual(set(SYSTEM_ROLE_PERMISSION_NAMES["admin"]), expected)
+        self.assertEqual(len(SYSTEM_ROLE_PERMISSION_NAMES["admin"]), 22)
+        self.assertNotIn("organization.manage", SYSTEM_ROLE_PERMISSION_NAMES["admin"])
+        self.assertNotIn("roles.manage", SYSTEM_ROLE_PERMISSION_NAMES["admin"])
+        self.assertIn("roles.view", SYSTEM_ROLE_PERMISSION_NAMES["admin"])
+
+    def test_member_receives_standard_six_permissions(self) -> None:
+        expected = {
+            "organization.view",
+            "members.view",
+            "documents.view",
+            "collections.view",
+            "settings.view",
+            "departments.view",
+        }
+        self.assertEqual(set(SYSTEM_ROLE_PERMISSION_NAMES["member"]), expected)
+        self.assertEqual(len(SYSTEM_ROLE_PERMISSION_NAMES["member"]), 6)
+        self.assertNotIn("roles.view", SYSTEM_ROLE_PERMISSION_NAMES["member"])
+
+    def test_viewer_receives_read_only_permissions(self) -> None:
+        expected = {
+            "organization.view",
+            "members.view",
+            "documents.view",
+            "collections.view",
+            "departments.view",
+        }
+        self.assertEqual(set(SYSTEM_ROLE_PERMISSION_NAMES["viewer"]), expected)
+        self.assertEqual(len(SYSTEM_ROLE_PERMISSION_NAMES["viewer"]), 5)
 
     def test_viewer_permissions_are_a_subset_of_member_permissions(self) -> None:
         self.assertTrue(

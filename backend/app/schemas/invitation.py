@@ -50,6 +50,11 @@ class InvitationCreate(BaseModel):
 
     role_id: UUID
 
+    department_id: UUID | None = Field(
+        default=None,
+        description="Optional primary department ID to assign to the invited member upon acceptance.",
+    )
+
     expires_in_days: int | None = Field(
         default=None,
         ge=1,
@@ -82,6 +87,8 @@ class InvitationResponse(BaseModel):
     role_id: UUID
     role_name: str
     role_is_system: bool
+    department_id: UUID | None = None
+    department_name: str | None = None
     invited_by_user_id: UUID | None
     invited_by_email: str | None
     expires_at: datetime
@@ -138,6 +145,8 @@ class PendingUserInvitationResponse(BaseModel):
     role_id: UUID
     role_name: str
     role_is_system: bool
+    department_id: UUID | None = None
+    department_name: str | None = None
     invited_by_email: str | None
     expires_at: datetime
     created_at: datetime
@@ -161,6 +170,8 @@ class InvitationAcceptResponse(BaseModel):
     organization_slug: str
     role_id: UUID
     role_name: str
+    department_id: UUID | None = None
+    department_name: str | None = None
     membership_status: str
     joined_at: datetime
     membership_reactivated: bool
@@ -176,4 +187,6 @@ class InvitationDetailsResponse(BaseModel):
     email: str
     role_name: str
     role_is_system: bool
+    department_id: UUID | None = None
+    department_name: str | None = None
     expires_at: datetime

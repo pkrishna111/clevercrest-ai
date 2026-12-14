@@ -70,6 +70,10 @@ class ChatMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     conversation_id: uuid.UUID = Field(..., description="Conversation session identifier.")
+    conversation_title: str | None = Field(
+        default=None,
+        description="Current or auto-generated title of the conversation.",
+    )
     user_message: MessageResponse = Field(..., description="Persisted user message turn.")
     assistant_message: MessageResponse = Field(..., description="Persisted assistant message turn.")
     sources: list[RAGSourceCitation] = Field(

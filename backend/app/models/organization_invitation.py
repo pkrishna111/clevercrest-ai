@@ -69,6 +69,13 @@ class OrganizationInvitation(Base):
         index=True,
     )
 
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     token_hash: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
@@ -103,6 +110,10 @@ class OrganizationInvitation(Base):
 
     organization_role: Mapped["OrganizationRole"] = relationship(
         foreign_keys=[organization_role_id],
+    )
+
+    department: Mapped["Department | None"] = relationship(
+        foreign_keys=[department_id],
     )
 
     invited_by: Mapped["User | None"] = relationship(

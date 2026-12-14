@@ -1,17 +1,20 @@
-import type { CollectionMarkVariant } from '../../../app/collections/collectionsApi'
+import { FolderKanban } from 'lucide-react'
 
 export interface CollectionMarkProps {
-  variant: CollectionMarkVariant
+  variant?: string
+  size?: 'sm' | 'md' | 'lg'
   className?: string
 }
 
-export function CollectionMark({ variant, className }: CollectionMarkProps) {
-  const classes = ['collection-mark', `collection-mark-${variant}`]
-  if (className) classes.push(className)
+export function CollectionMark({ size = 'md', className = '' }: CollectionMarkProps) {
+  const pixelSize = size === 'sm' ? 16 : size === 'lg' ? 24 : 20
 
   return (
-    <span className={classes.join(' ')} aria-hidden="true">
-      <i /><i /><i /><i />
-    </span>
+    <div
+      className={`collection-mark-badge size-${size} ${className}`.trim()}
+      aria-hidden="true"
+    >
+      <FolderKanban size={pixelSize} className="collection-mark-icon" />
+    </div>
   )
 }

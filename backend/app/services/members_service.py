@@ -42,16 +42,17 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.department import Department, DepartmentMembership, DepartmentStatus
 from app.models.organization_membership import (
     OrganizationMembership,
     OrganizationMembershipRole,
     OrganizationMembershipStatus,
 )
 from app.models.organization_role import OrganizationRole
-from app.models.user import User
+from app.models.user import User, UserStatus
 
 
 # The reserved system role name that carries organizational ownership. It is a
@@ -115,12 +116,22 @@ LEGACY_ROLE_BY_SYSTEM_ROLE_NAME: dict[str, OrganizationMembershipRole] = {
 
 
 @dataclass(frozen=True)
+class DepartmentAssignmentRecord:
+    id: uuid.UUID
+    name: str
+    is_primary: bool
+
+
+@dataclass(frozen=True)
 class MemberRecord:
     """A membership together with the user and role rows the API returns."""
 
     membership: OrganizationMembership
     user: User
     role: OrganizationRole
+    department: Department | None = None
+    departments: list["DepartmentAssignmentRecord"] | None = None
+    is_masked: bool = False
 
 
 def legacy_role_for(role: OrganizationRole) -> OrganizationMembershipRole:
@@ -209,6 +220,34 @@ def membership_holds_owner_role(
     return membership.organization_role_id == owner_role.id
 
 
+def is_organization_admin_or_owner(
+    db: Session,
+    organization_id: uuid.UUID,
+    membership: OrganizationMembership,
+) -> bool:
+    """Whether a membership represents an organization Owner or Admin."""
+    if membership.role in (OrganizationMembershipRole.OWNER, OrganizationMembershipRole.ADMIN):
+        return True
+    if membership.organization_role_id:
+        role = db.get(OrganizationRole, membership.organization_role_id)
+        if role and role.is_system and role.name in ("owner", "admin"):
+            return True
+        from app.models.permission import Permission
+        from app.models.role_permission import RolePermission
+        has_manage = db.scalar(
+            select(RolePermission.role_id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(
+                RolePermission.role_id == membership.organization_role_id,
+                Permission.name.in_(("organization.manage", "members.manage")),
+            )
+            .limit(1)
+        )
+        if has_manage:
+            return True
+    return False
+
+
 def _require_membership_in_organization(
     db: Session,
     organization_id: uuid.UUID,
@@ -262,7 +301,7 @@ def load_member(
     organization_id: uuid.UUID,
     membership_id: uuid.UUID,
 ) -> MemberRecord:
-    """Load a membership with its user and role for a response."""
+    """Load a membership with its user, role, and department assignments for a response."""
     membership = _require_membership_in_organization(
         db,
         organization_id,
@@ -272,8 +311,6 @@ def load_member(
     user = db.get(User, membership.user_id)
 
     if user is None:
-        # A membership always has a user because of the foreign key; this only
-        # guards against a partially migrated database.
         raise MemberNotFoundError("Member not found in this organization.")
 
     role = _require_role_in_organization(
@@ -282,22 +319,64 @@ def load_member(
         membership.organization_role_id,
     )
 
-    return MemberRecord(membership=membership, user=user, role=role)
+    dept_rows = db.execute(
+        select(Department.id, Department.name, DepartmentMembership.is_primary)
+        .join(DepartmentMembership, DepartmentMembership.department_id == Department.id)
+        .where(
+            DepartmentMembership.organization_membership_id == membership.id,
+            Department.organization_id == organization_id,
+            Department.status == DepartmentStatus.ACTIVE,
+        )
+        .order_by(
+            DepartmentMembership.is_primary.desc(),
+            Department.name.asc(),
+        )
+    ).all()
+
+    dept_assignments = [
+        DepartmentAssignmentRecord(id=row[0], name=row[1], is_primary=row[2])
+        for row in dept_rows
+    ]
+
+    primary_record = next((d for d in dept_assignments if d.is_primary), dept_assignments[0] if dept_assignments else None)
+    dept = db.get(Department, primary_record.id) if primary_record else None
+
+    return MemberRecord(
+        membership=membership,
+        user=user,
+        role=role,
+        department=dept,
+        departments=dept_assignments,
+    )
 
 
 def list_members(
     db: Session,
     organization_id: uuid.UUID,
+    actor_membership: OrganizationMembership | None = None,
+    *,
+    search: str | None = None,
+    department_id: uuid.UUID | None = None,
+    status_filter: str | None = None,
 ) -> list[MemberRecord]:
-    """Every membership in the organization, including suspended and removed.
+    """List memberships in the organization according to caller visibility rules.
 
-    Ordering is by role name then person name so the table is stable between
-    requests. No status filter is applied: an administrator has to be able to
-    see removed members in order to reactivate them, and the unique constraint on
-    `(user_id, organization_id)` means a removed member can only come back
-    through their original row.
+    - Owner / Admin:
+      Full directory visibility across all members and departments.
+      Can filter by status (active, suspended, removed) and view complete profile details.
+
+    - Member / Viewer / Custom Roles:
+      Restricted visibility:
+      - Can view colleagues who share at least one active department with the caller.
+      - Can always view active organization Owners and Admins (leadership discovery).
+      - Can always view their own profile.
+      - Cannot view suspended or removed members under any circumstances.
+      - If caller belongs to no departments, sees only self and active leadership.
+      - Colleague sensitive details (email, email verification) are masked.
     """
-    rows = db.execute(
+    is_admin = actor_membership is None or is_organization_admin_or_owner(db, organization_id, actor_membership)
+
+    stmt = (
         select(OrganizationMembership, User, OrganizationRole)
         .join(User, User.id == OrganizationMembership.user_id)
         .join(
@@ -305,18 +384,156 @@ def list_members(
             OrganizationRole.id == OrganizationMembership.organization_role_id,
         )
         .where(OrganizationMembership.organization_id == organization_id)
+    )
+
+    if is_admin:
+        if status_filter and status_filter.lower() in MEMBERSHIP_STATUS_BY_LITERAL:
+            stmt = stmt.where(OrganizationMembership.status == MEMBERSHIP_STATUS_BY_LITERAL[status_filter.lower()])
+        if department_id is not None:
+            stmt = stmt.join(
+                DepartmentMembership,
+                DepartmentMembership.organization_membership_id == OrganizationMembership.id,
+            ).where(DepartmentMembership.department_id == department_id)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    User.first_name.ilike(term),
+                    User.last_name.ilike(term),
+                    User.email.ilike(term),
+                    func.concat(User.first_name, " ", func.coalesce(User.last_name, "")).ilike(term),
+                )
+            )
+    else:
+        # Regular user: active accounts only
+        stmt = stmt.where(
+            OrganizationMembership.status == OrganizationMembershipStatus.ACTIVE,
+            User.status == UserStatus.ACTIVE,
+        )
+        if status_filter and status_filter.lower() != "active":
+            return []
+
+        # Find caller's active departments
+        caller_dept_ids = list(
+            db.scalars(
+                select(DepartmentMembership.department_id)
+                .join(Department, Department.id == DepartmentMembership.department_id)
+                .where(
+                    DepartmentMembership.organization_membership_id == actor_membership.id,
+                    Department.organization_id == organization_id,
+                    Department.status == DepartmentStatus.ACTIVE,
+                )
+            ).all()
+        )
+
+        leadership_cond = or_(
+            OrganizationRole.name.in_(("owner", "admin")),
+            OrganizationMembership.role.in_((OrganizationMembershipRole.OWNER, OrganizationMembershipRole.ADMIN)),
+        )
+
+        if caller_dept_ids:
+            colleague_subq = (
+                select(DepartmentMembership.organization_membership_id)
+                .join(Department, Department.id == DepartmentMembership.department_id)
+                .where(
+                    DepartmentMembership.department_id.in_(caller_dept_ids),
+                    Department.organization_id == organization_id,
+                    Department.status == DepartmentStatus.ACTIVE,
+                )
+            )
+            colleague_cond = OrganizationMembership.id.in_(colleague_subq)
+            visible_cond = or_(
+                OrganizationMembership.id == actor_membership.id,
+                leadership_cond,
+                colleague_cond,
+            )
+        else:
+            visible_cond = or_(
+                OrganizationMembership.id == actor_membership.id,
+                leadership_cond,
+            )
+
+        stmt = stmt.where(visible_cond)
+
+        if department_id is not None:
+            stmt = stmt.join(
+                DepartmentMembership,
+                DepartmentMembership.organization_membership_id == OrganizationMembership.id,
+            ).where(DepartmentMembership.department_id == department_id)
+
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    User.first_name.ilike(term),
+                    User.last_name.ilike(term),
+                    func.concat(User.first_name, " ", func.coalesce(User.last_name, "")).ilike(term),
+                )
+            )
+
+    stmt = stmt.distinct().order_by(
+        OrganizationRole.name,
+        User.last_name,
+        User.first_name,
+        User.email,
+    )
+    rows = db.execute(stmt).all()
+
+    if not rows:
+        return []
+
+    membership_ids = [m.id for m, _, _ in rows]
+
+    dept_rows = db.execute(
+        select(
+            DepartmentMembership.organization_membership_id,
+            Department.id,
+            Department.name,
+            DepartmentMembership.is_primary,
+        )
+        .join(Department, Department.id == DepartmentMembership.department_id)
+        .where(
+            Department.organization_id == organization_id,
+            Department.status == DepartmentStatus.ACTIVE,
+            DepartmentMembership.organization_membership_id.in_(membership_ids),
+        )
         .order_by(
-            OrganizationRole.name,
-            User.last_name,
-            User.first_name,
-            User.email,
+            DepartmentMembership.is_primary.desc(),
+            Department.name.asc(),
         )
     ).all()
 
-    return [
-        MemberRecord(membership=membership, user=user, role=role)
-        for membership, user, role in rows
-    ]
+    dept_assignments_by_mem_id: dict[uuid.UUID, list[DepartmentAssignmentRecord]] = {}
+    for mem_id, d_id, d_name, is_pri in dept_rows:
+        dept_assignments_by_mem_id.setdefault(mem_id, []).append(
+            DepartmentAssignmentRecord(id=d_id, name=d_name, is_primary=is_pri)
+        )
+
+    all_dept_ids = {d_id for _, d_id, _, _ in dept_rows}
+    dept_map = {d.id: d for d in db.scalars(select(Department).where(Department.id.in_(all_dept_ids))).all()} if all_dept_ids else {}
+
+    results: list[MemberRecord] = []
+    actor_id = actor_membership.id if actor_membership is not None else None
+
+    for membership, user, role in rows:
+        dept_assignments = dept_assignments_by_mem_id.get(membership.id, [])
+        primary_record = next((d for d in dept_assignments if d.is_primary), dept_assignments[0] if dept_assignments else None)
+        primary_dept = dept_map.get(primary_record.id) if primary_record else None
+
+        mask = not is_admin and (membership.id != actor_id)
+
+        results.append(
+            MemberRecord(
+                membership=membership,
+                user=user,
+                role=role,
+                department=primary_dept,
+                departments=dept_assignments,
+                is_masked=mask,
+            )
+        )
+
+    return results
 
 
 def _assert_caller_may_assign_role(
@@ -422,6 +639,12 @@ def update_member_role(
             ),
         )
 
+    if membership_holds_owner_role(db, organization_id, membership):
+        if not membership_holds_owner_role(db, organization_id, actor_membership):
+            raise OwnerRoleAssignmentForbiddenError(
+                "Only an organization owner can change an owner's role."
+            )
+
     user = db.get(User, membership.user_id)
 
     if user is None:
@@ -430,6 +653,21 @@ def update_member_role(
     membership.organization_role_id = target_role.id
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        user_name = f"{user.first_name} {user.last_name or ''}".strip() or user.email
+        actor_id, actor_name = resolve_actor(db, actor_membership.user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="member.role_updated",
+            resource_type="member",
+            resource_id=str(membership.id),
+            resource_name=user_name,
+            details=f"Changed role for member '{user_name}' to '{target_role.name}'.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -489,9 +727,31 @@ def update_member_status(
             ),
         )
 
+    if membership_holds_owner_role(db, organization_id, membership):
+        if not membership_holds_owner_role(db, organization_id, actor_membership):
+            raise OwnerRoleAssignmentForbiddenError(
+                "Only an organization owner can change an owner's membership status."
+            )
+
     membership.status = status
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        target_user = db.get(User, membership.user_id)
+        user_name = f"{target_user.first_name} {target_user.last_name or ''}".strip() if target_user else "Member"
+        actor_id, actor_name = resolve_actor(db, actor_membership.user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="member.status_updated",
+            resource_type="member",
+            resource_id=str(membership.id),
+            resource_name=user_name,
+            details=f"Changed status for member '{user_name}' to '{status.value}'.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -508,18 +768,99 @@ def _build_member_record(
     membership: OrganizationMembership,
 ) -> MemberRecord:
     """Assemble a response record for an already-loaded membership."""
-    user = db.get(User, membership.user_id)
+    return load_member(db, organization_id, membership.id)
 
-    if user is None:
-        raise MemberNotFoundError("Member not found in this organization.")
 
-    role = _require_role_in_organization(
+def set_member_department(
+    db: Session,
+    organization_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+    current_user_id: uuid.UUID | None = None,
+) -> MemberRecord:
+    """Assign or unassign a member's primary department."""
+    membership = _require_membership_in_organization(
         db,
         organization_id,
-        membership.organization_role_id,
+        membership_id,
     )
 
-    return MemberRecord(membership=membership, user=user, role=role)
+    if department_id is not None:
+        target_dept = db.scalar(
+            select(Department).where(
+                Department.id == department_id,
+                Department.organization_id == organization_id,
+            )
+        )
+        if target_dept is None:
+            raise MemberNotFoundError("Department not found in this organization.")
+        if target_dept.status != DepartmentStatus.ACTIVE:
+            raise MembershipStatusConflictError(
+                "Cannot assign member to an inactive department."
+            )
+
+        existing_mems = db.scalars(
+            select(DepartmentMembership)
+            .join(Department, Department.id == DepartmentMembership.department_id)
+            .where(
+                Department.organization_id == organization_id,
+                DepartmentMembership.organization_membership_id == membership.id,
+            )
+        ).all()
+        target_dm = None
+        for dm in existing_mems:
+            if dm.department_id == target_dept.id:
+                target_dm = dm
+            else:
+                dm.is_primary = False
+        db.flush()
+
+        if target_dm is not None:
+            target_dm.is_primary = True
+        else:
+            new_dm = DepartmentMembership(
+                department_id=target_dept.id,
+                organization_membership_id=membership.id,
+                is_primary=True,
+            )
+            db.add(new_dm)
+    else:
+        target_dept = None
+        existing_mems = db.scalars(
+            select(DepartmentMembership)
+            .join(Department, Department.id == DepartmentMembership.department_id)
+            .where(
+                Department.organization_id == organization_id,
+                DepartmentMembership.organization_membership_id == membership.id,
+            )
+        ).all()
+        for dm in existing_mems:
+            dm.is_primary = False
+
+    try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        dept_title = target_dept.name if target_dept else "None"
+        target_user = db.get(User, membership.user_id)
+        user_name = f"{target_user.first_name} {target_user.last_name or ''}".strip() if target_user else "Member"
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="member.department_assigned",
+            resource_type="member",
+            resource_id=str(membership_id),
+            resource_name=user_name,
+            details=f"Assigned primary department '{dept_title}' to member '{user_name}'.",
+            outcome="success",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return load_member(db, organization_id, membership.id)
 
 
 def utc_now() -> datetime:

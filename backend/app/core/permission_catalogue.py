@@ -100,11 +100,13 @@ def _build_system_role_permissions() -> MappingProxyType[str, tuple[str, ...]]:
     return MappingProxyType(
         {
             "owner": every_permission,
-            "admin": every_permission,
+            "admin": tuple(
+                p for p in every_permission
+                if p not in ("organization.manage", "roles.manage")
+            ),
             "member": (
                 "organization.view",
                 "members.view",
-                "roles.view",
                 "documents.view",
                 "collections.view",
                 "settings.view",
@@ -112,6 +114,7 @@ def _build_system_role_permissions() -> MappingProxyType[str, tuple[str, ...]]:
             ),
             "viewer": (
                 "organization.view",
+                "members.view",
                 "documents.view",
                 "collections.view",
                 "departments.view",

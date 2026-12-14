@@ -44,6 +44,7 @@ export interface Department {
   status: DepartmentStatus
   created_at: string
   updated_at: string
+  member_count?: number
 }
 
 export interface DepartmentDetail extends Department {
@@ -67,7 +68,7 @@ export interface DepartmentStatusUpdateInput {
 export interface DepartmentMember {
   membership_id: string
   user_id: string
-  email: string
+  email: string | null
   first_name: string
   last_name: string | null
   role_id: string
@@ -75,7 +76,8 @@ export interface DepartmentMember {
   role_is_system: boolean
   membership_status: string
   joined_at: string
-  is_email_verified: boolean
+  is_email_verified: boolean | null
+  is_primary?: boolean
 }
 
 // --- Results ----------------------------------------------------------------
@@ -84,7 +86,7 @@ export type DepartmentsResult =
   | { kind: 'success'; departments: Department[] }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden'; status: number; message: string }
-  | { kind: 'not_found' }
+  | { kind: 'not_found'; message?: string }
   | { kind: 'error'; status: number }
   | { kind: 'network' }
 
@@ -92,7 +94,7 @@ export type DepartmentResult =
   | { kind: 'success'; department: DepartmentDetail }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden'; status: number; message: string }
-  | { kind: 'not_found' }
+  | { kind: 'not_found'; message?: string }
   | { kind: 'error'; status: number }
   | { kind: 'network' }
 
@@ -100,7 +102,7 @@ export type DepartmentMutationResult =
   | { kind: 'success'; message: string; department: DepartmentDetail | null }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden'; status: number; message: string }
-  | { kind: 'not_found' }
+  | { kind: 'not_found'; message?: string }
   | { kind: 'conflict'; message: string }
   | { kind: 'validation'; message: string }
   | { kind: 'error'; status: number }
@@ -110,7 +112,7 @@ export type DepartmentMembersResult =
   | { kind: 'success'; members: DepartmentMember[] }
   | { kind: 'unauthenticated' }
   | { kind: 'forbidden'; status: number; message: string }
-  | { kind: 'not_found' }
+  | { kind: 'not_found'; message?: string }
   | { kind: 'error'; status: number }
   | { kind: 'network' }
 
@@ -178,10 +180,16 @@ function jsonHeaders(): Record<string, string> {
 
 // --- Departments ------------------------------------------------------------
 
-export async function getDepartments(organizationId: string): Promise<DepartmentsResult> {
+export async function getDepartments(
+  organizationId: string,
+  assignedOnly: boolean = false,
+): Promise<DepartmentsResult> {
   try {
+    const url = assignedOnly
+      ? `${apiBaseUrl}/organizations/${organizationId}/departments?assigned_only=true`
+      : `${apiBaseUrl}/organizations/${organizationId}/departments`
     const response = await fetch(
-      `${apiBaseUrl}/organizations/${organizationId}/departments`,
+      url,
       {
         method: 'GET',
         credentials: 'include',
@@ -207,7 +215,7 @@ export async function getDepartments(organizationId: string): Promise<Department
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     return { kind: 'error', status: response.status }
@@ -247,7 +255,7 @@ export async function getDepartment(
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     return { kind: 'error', status: response.status }
@@ -292,7 +300,7 @@ export async function createDepartment(
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     if (response.status === 409) {
@@ -352,7 +360,7 @@ export async function updateDepartment(
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     if (response.status === 409) {
@@ -403,7 +411,7 @@ export async function updateDepartmentStatus(
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     if (response.status === 409) {
@@ -454,7 +462,7 @@ export async function getDepartmentMembers(
     }
 
     if (response.status === 404) {
-      return { kind: 'not_found' }
+      return { kind: 'not_found', message: await readErrorMessage(response) }
     }
 
     return { kind: 'error', status: response.status }
@@ -506,6 +514,99 @@ export async function addDepartmentMember(
 
     if (response.status === 422) {
       return { kind: 'validation', message: await readErrorMessage(response) }
+    }
+
+    return { kind: 'error', status: response.status }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+export async function setPrimaryDepartmentMember(
+  organizationId: string,
+  departmentId: string,
+  membershipId: string,
+): Promise<DepartmentMemberMutationResult> {
+  try {
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${organizationId}/departments/${departmentId}/members/${membershipId}/primary`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: jsonHeaders(),
+      },
+    )
+
+    if (!response.ok) {
+      if (response.status === 401) {
+        return { kind: 'unauthenticated' }
+      }
+      if (response.status === 403) {
+        return {
+          kind: 'forbidden',
+          status: response.status,
+          message: await readErrorMessage(response),
+        }
+      }
+      if (response.status === 404) {
+        return {
+          kind: 'not_found',
+          message: await readErrorMessage(response),
+        }
+      }
+      if (response.status === 409) {
+        return {
+          kind: 'conflict',
+          message: await readErrorMessage(response),
+        }
+      }
+      return { kind: 'error', status: response.status }
+    }
+
+    const payload = (await response.json()) as { message: string; department: DepartmentDetail | null }
+    return { kind: 'success', message: payload.message, department: payload.department }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+export async function leaveDepartment(
+  organizationId: string,
+  departmentId: string,
+): Promise<DepartmentMutationResult> {
+  try {
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${organizationId}/departments/${departmentId}/leave`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: jsonHeaders(),
+      },
+    )
+
+    if (response.ok) {
+      const body = await readJson<{ message: string; department?: DepartmentDetail }>(response)
+      return { kind: 'success', message: body.message, department: body.department ?? ({} as DepartmentDetail) }
+    }
+
+    if (response.status === 401) {
+      return { kind: 'unauthenticated' }
+    }
+
+    if (response.status === 403) {
+      return {
+        kind: 'forbidden',
+        status: response.status,
+        message: await readErrorMessage(response),
+      }
+    }
+
+    if (response.status === 404) {
+      return { kind: 'not_found', message: await readErrorMessage(response) }
+    }
+
+    if (response.status === 409) {
+      return { kind: 'conflict', message: await readErrorMessage(response) }
     }
 
     return { kind: 'error', status: response.status }
@@ -639,7 +740,7 @@ export function formatJoinedDate(isoTimestamp: string): string {
 }
 
 export function memberDisplayName(member: DepartmentMember): string {
-  return `${member.first_name} ${member.last_name ?? ''}`.trim() || member.email
+  return `${member.first_name} ${member.last_name ?? ''}`.trim() || (member.email ?? 'Colleague')
 }
 
 export const DEPARTMENT_STATUSES: readonly DepartmentStatus[] = ['active', 'inactive']

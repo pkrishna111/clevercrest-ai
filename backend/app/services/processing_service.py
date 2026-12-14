@@ -5,6 +5,7 @@ structure-aware chunking, chunk persistence, and retries of document processing 
 Enforces strict multi-tenant boundaries and exact version integrity.
 """
 
+import concurrent.futures
 from datetime import datetime, timezone
 import logging
 import re
@@ -509,7 +510,67 @@ def retry_processing_job(
 
     db.commit()
     db.refresh(job)
+
+    # Dispatch retried job to background worker execution
+    dispatch_processing_job(organization_id=organization_id, job_id=job.id)
+
     return _to_job_response(job, current_user_id=current_user_id, can_retry_perm=can_retry)
+
+
+# ---------------------------------------------------------------------------
+# Background Worker Dispatcher
+# ---------------------------------------------------------------------------
+
+_processing_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4,
+    thread_name_prefix="cc-proc-worker",
+)
+_active_futures: list[concurrent.futures.Future] = []
+
+
+def create_worker_session() -> Session:
+    """Create a database session for background worker execution, respecting test overrides if active."""
+    from app.main import app
+    from app.db.session import get_db, SessionLocal
+    if get_db in app.dependency_overrides:
+        gen = app.dependency_overrides[get_db]()
+        return next(gen)
+    return SessionLocal()
+
+
+def _run_job_worker(organization_id: uuid.UUID, job_id: uuid.UUID) -> None:
+    """Independent worker thread executing the multi-stage AI ingestion pipeline."""
+    worker_db = create_worker_session()
+    try:
+        execute_processing_pipeline(
+            db=worker_db,
+            organization_id=organization_id,
+            job_id=job_id,
+        )
+    except Exception as exc:
+        logger.error("Background processing pipeline execution failed for job %s: %s", job_id, exc)
+    finally:
+        worker_db.close()
+
+
+def dispatch_processing_job(organization_id: uuid.UUID, job_id: uuid.UUID) -> concurrent.futures.Future:
+    """Dispatch an approved/retried document processing job to background worker execution.
+
+    Must be called only after the transaction creating or updating the job has successfully committed.
+    """
+    future = _processing_executor.submit(_run_job_worker, organization_id, job_id)
+    _active_futures.append(future)
+    return future
+
+
+def wait_for_all_processing_jobs(timeout: float = 15.0) -> None:
+    """Wait for all pending background processing futures to complete (used in test suites)."""
+    while _active_futures:
+        fut = _active_futures.pop(0)
+        try:
+            fut.result(timeout=timeout)
+        except Exception as exc:
+            logger.debug("Background processing future completed with error: %s", exc)
 
 
 # ---------------------------------------------------------------------------

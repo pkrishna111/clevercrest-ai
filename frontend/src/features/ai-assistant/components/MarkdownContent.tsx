@@ -6,17 +6,20 @@ export interface MarkdownContentProps {
   role: MessageRole
 }
 
-const GENERAL_DISCLAIMER =
-  "General answer — this information is not sourced from your organization's uploaded documents."
+const GENERAL_DISCLAIMER_REGEX =
+  /^\s*[*#_>\s]*general\s+answer\s*(?:—|–|-|:)\s*this\s+information\s+is\s+not\s+sourced\s+from\s+your\s+organization['’]s\s+uploaded\s+documents\.?[*#_>\s]*/i
 
 function renderInline(text: string): React.ReactNode[] {
-  // Matches inline code (`...`), bold (**...**), italic (*...*), or citation brackets ([1], [Reference 1])
-  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[(?:Reference\s+)?\d+\])/g
+  // Matches inline code (`...`), bold (**...** or __...__), italic (*...* or _..._),
+  // citation brackets ([1], [Reference 1]), or safe markdown links ([label](https://...))
+  const tokenRegex =
+    /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|\[(?:Reference\s+)?\d+\]|\[[^\]]+\]\([a-zA-Z0-9+.-]+:[^\s)]+\))/g
   const parts = text.split(tokenRegex)
 
   return parts.map((part, index) => {
     if (!part) return null
 
+    // 1. Inline code
     if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
       return (
         <code key={index} className="ai-markdown-inline-code">
@@ -25,7 +28,11 @@ function renderInline(text: string): React.ReactNode[] {
       )
     }
 
-    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+    // 2. Bold (** or __)
+    if (
+      (part.startsWith('**') && part.endsWith('**') && part.length >= 4) ||
+      (part.startsWith('__') && part.endsWith('__') && part.length >= 4)
+    ) {
       return (
         <strong key={index} className="ai-markdown-bold">
           {part.slice(2, -2)}
@@ -33,7 +40,11 @@ function renderInline(text: string): React.ReactNode[] {
       )
     }
 
-    if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
+    // 3. Italic (* or _)
+    if (
+      (part.startsWith('*') && part.endsWith('*') && part.length >= 2) ||
+      (part.startsWith('_') && part.endsWith('_') && part.length >= 2)
+    ) {
       return (
         <em key={index} className="ai-markdown-italic">
           {part.slice(1, -1)}
@@ -41,6 +52,7 @@ function renderInline(text: string): React.ReactNode[] {
       )
     }
 
+    // 4. Citation badge [1] or [Reference 1]
     const citationMatch = part.match(/^\[(?:Reference\s+)?(\d+)\]$/)
     if (citationMatch) {
       return (
@@ -50,26 +62,51 @@ function renderInline(text: string): React.ReactNode[] {
       )
     }
 
+    // 5. Safe Markdown link [label](url)
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([a-zA-Z0-9+.-]+:[^\s)]+)\)$/)
+    if (linkMatch) {
+      const label = linkMatch[1]
+      const rawUrl = linkMatch[2]
+      try {
+        const parsed = new URL(rawUrl)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return (
+            <a
+              key={index}
+              href={rawUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ai-markdown-link"
+            >
+              {label}
+            </a>
+          )
+        }
+      } catch {
+        // Fall back to plain text if URL parsing fails
+      }
+    }
+
     return <React.Fragment key={index}>{part}</React.Fragment>
   })
 }
 
 function parseTable(lines: string[]): React.ReactNode | null {
   if (lines.length < 2) return null
-  const headerCells = lines[0]
-    .split('|')
-    .map((c) => c.trim())
-    .filter((_, i, arr) => i > 0 && i < arr.length - 1)
 
+  const splitCells = (line: string): string[] => {
+    const raw = line.split('|').map((c) => c.trim())
+    if (raw.length > 0 && raw[0] === '') raw.shift()
+    if (raw.length > 0 && raw[raw.length - 1] === '') raw.pop()
+    return raw
+  }
+
+  const headerCells = splitCells(lines[0])
+  if (headerCells.length === 0) return null
   if (!lines[1].includes('-')) return null
 
   const rowLines = lines.slice(2)
-  const rows = rowLines.map((line) =>
-    line
-      .split('|')
-      .map((c) => c.trim())
-      .filter((_, i, arr) => i > 0 && i < arr.length - 1)
-  )
+  const rows = rowLines.map(splitCells).filter((row) => row.length > 0)
 
   return (
     <div className="ai-markdown-table-wrapper">
@@ -95,6 +132,25 @@ function parseTable(lines: string[]): React.ReactNode | null {
   )
 }
 
+function renderHeading(level: number, text: string, key: number): React.ReactNode {
+  const content = renderInline(text)
+  switch (level) {
+    case 1:
+      return <h3 key={key} className="ai-markdown-h1">{content}</h3>
+    case 2:
+      return <h4 key={key} className="ai-markdown-h2">{content}</h4>
+    case 3:
+      return <h5 key={key} className="ai-markdown-h3">{content}</h5>
+    case 4:
+      return <h6 key={key} className="ai-markdown-h4">{content}</h6>
+    case 5:
+      return <div key={key} className="ai-markdown-h5" role="heading" aria-level={5}>{content}</div>
+    case 6:
+    default:
+      return <div key={key} className="ai-markdown-h6" role="heading" aria-level={6}>{content}</div>
+  }
+}
+
 export function MarkdownContent({ content, role }: MarkdownContentProps) {
   if (!content) return null
 
@@ -108,107 +164,165 @@ export function MarkdownContent({ content, role }: MarkdownContentProps) {
     .replace(/\\\[/g, '[')
     .replace(/\\\]/g, ']')
 
-  if (bodyText.startsWith(GENERAL_DISCLAIMER)) {
+  // Robust check for Option C general knowledge disclaimer
+  const disclaimerMatch = bodyText.match(GENERAL_DISCLAIMER_REGEX)
+  if (disclaimerMatch) {
     hasDisclaimer = true
-    bodyText = bodyText.substring(GENERAL_DISCLAIMER.length).trim()
+    bodyText = bodyText.substring(disclaimerMatch[0].length).trim()
   }
 
-  const rawBlocks = bodyText.split(/\n\s*\n/)
+  const lines = bodyText.split('\n')
   const renderedBlocks: React.ReactNode[] = []
-
   let blockIdx = 0
-  for (const block of rawBlocks) {
-    const trimmedBlock = block.trim()
-    if (!trimmedBlock) continue
+  let i = 0
 
-    // A. Fenced Code Block
-    if (trimmedBlock.startsWith('```')) {
-      const codeLines = trimmedBlock.split('\n')
-      const firstLine = codeLines[0].replace(/^```/, '').trim()
-      const lastLine = codeLines[codeLines.length - 1].trim()
-      const codeContent = codeLines
-        .slice(1, lastLine === '```' ? -1 : undefined)
-        .join('\n')
+  while (i < lines.length) {
+    const rawLine = lines[i]
+    const trimmed = rawLine.trim()
+
+    // 1. Empty line
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    // 2. Fenced Code Block (preserves multi-paragraph code blocks with blank lines)
+    if (trimmed.startsWith('```')) {
+      const firstLineLang = trimmed.replace(/^```/, '').trim()
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i])
+        i++
+      }
+      if (i < lines.length && lines[i].trim().startsWith('```')) {
+        i++ // consume closing ```
+      }
 
       renderedBlocks.push(
         <div key={blockIdx++} className="ai-markdown-code-block-shell">
-          {firstLine && <div className="ai-markdown-code-lang">{firstLine}</div>}
+          {firstLineLang && <div className="ai-markdown-code-lang">{firstLineLang}</div>}
           <pre className="ai-markdown-code-pre">
-            <code>{codeContent}</code>
+            <code>{codeLines.join('\n')}</code>
           </pre>
         </div>
       )
       continue
     }
 
-    // B. Table Block
-    const lines = trimmedBlock.split('\n').map((l) => l.trim())
-    if (lines.length >= 2 && lines[0].startsWith('|') && lines[0].endsWith('|')) {
-      const tableElement = parseTable(lines)
+    // 3. Headings (# through ######)
+    const headerMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headerMatch) {
+      const level = headerMatch[1].length
+      const headingText = headerMatch[2]
+      renderedBlocks.push(renderHeading(level, headingText, blockIdx++))
+      i++
+      continue
+    }
+
+    // 4. Horizontal Rule (---, ***, ___)
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      renderedBlocks.push(<hr key={blockIdx++} className="ai-markdown-hr" />)
+      i++
+      continue
+    }
+
+    // 5. Blockquotes (> ...)
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      renderedBlocks.push(
+        <blockquote key={blockIdx++} className="ai-markdown-blockquote">
+          {quoteLines.map((ql, qIdx) => (
+            <React.Fragment key={qIdx}>
+              {qIdx > 0 && <br />}
+              {renderInline(ql)}
+            </React.Fragment>
+          ))}
+        </blockquote>
+      )
+      continue
+    }
+
+    // 6. Tables (lines with | followed by separator row)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      lines[i + 1].includes('|') &&
+      /^\s*\|?[\s-:]+\|[\s-:|]*$/.test(lines[i + 1])
+    ) {
+      const tableLines: string[] = []
+      while (i < lines.length && lines[i].trim().includes('|')) {
+        tableLines.push(lines[i].trim())
+        i++
+      }
+      const tableElement = parseTable(tableLines)
       if (tableElement) {
         renderedBlocks.push(<React.Fragment key={blockIdx++}>{tableElement}</React.Fragment>)
         continue
       }
     }
 
-    // C. Headers
-    if (trimmedBlock.startsWith('#')) {
-      const headerMatch = trimmedBlock.match(/^(#{1,4})\s+(.+)$/)
-      if (headerMatch) {
-        const level = headerMatch[1].length
-        const text = headerMatch[2]
-        if (level === 1) {
-          renderedBlocks.push(
-            <h3 key={blockIdx++} className="ai-markdown-h2">
-              {renderInline(text)}
-            </h3>
-          )
-        } else if (level === 2) {
-          renderedBlocks.push(
-            <h4 key={blockIdx++} className="ai-markdown-h3">
-              {renderInline(text)}
-            </h4>
-          )
-        } else {
-          renderedBlocks.push(
-            <h5 key={blockIdx++} className="ai-markdown-h4">
-              {renderInline(text)}
-            </h5>
-          )
-        }
-        continue
+    // 7. Unordered List (lines starting with * or -)
+    if (/^[*-]\s+/.test(trimmed)) {
+      const listItems: string[] = []
+      while (i < lines.length && /^[*-]\s+/.test(lines[i].trim())) {
+        listItems.push(lines[i].trim().replace(/^[*-]\s+/, ''))
+        i++
       }
-    }
-
-    // D. Lists
-    const isUnordered = lines.every((l) => /^[*-]\s+/.test(l))
-    const isOrdered = lines.every((l) => /^\d+\.\s+/.test(l))
-
-    if (isUnordered && lines.length > 0) {
       renderedBlocks.push(
         <ul key={blockIdx++} className="ai-markdown-ul">
-          {lines.map((l, i) => (
-            <li key={i}>{renderInline(l.replace(/^[*-]\s+/, ''))}</li>
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInline(item)}</li>
           ))}
         </ul>
       )
       continue
     }
 
-    if (isOrdered && lines.length > 0) {
+    // 8. Ordered List (lines starting with digit + .)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const listItems: string[] = []
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        listItems.push(lines[i].trim().replace(/^\d+\.\s+/, ''))
+        i++
+      }
       renderedBlocks.push(
         <ol key={blockIdx++} className="ai-markdown-ol">
-          {lines.map((l, i) => (
-            <li key={i}>{renderInline(l.replace(/^\d+\.\s+/, ''))}</li>
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInline(item)}</li>
           ))}
         </ol>
       )
       continue
     }
 
-    // E. Paragraph
+    // 9. Paragraph
     const pClass = role === 'assistant' ? 'ai-message-content' : 'ai-user-content'
-    const pLines = trimmedBlock.split('\n')
+    const pLines: string[] = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith('```') &&
+      !lines[i].trim().startsWith('#') &&
+      !lines[i].trim().startsWith('>') &&
+      !/^[*-]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !(
+        lines[i].trim().includes('|') &&
+        i + 1 < lines.length &&
+        lines[i + 1].includes('|') &&
+        /^\s*\|?[\s-:]+\|[\s-:|]*$/.test(lines[i + 1])
+      )
+    ) {
+      pLines.push(lines[i].trim())
+      i++
+    }
+
     renderedBlocks.push(
       <p key={blockIdx++} className={pClass}>
         {pLines.map((line, lIdx) => (

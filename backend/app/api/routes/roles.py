@@ -11,14 +11,20 @@ The legacy `OrganizationMembership.role` enum is never consulted here.
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
     get_current_organization_membership,
     require_permission,
 )
+from app.core.permission_catalogue import SYSTEM_ROLE_PERMISSION_NAMES
 from app.db.session import get_db
-from app.models.organization_membership import OrganizationMembership
+from app.models.organization_membership import (
+    OrganizationMembership,
+    OrganizationMembershipStatus,
+)
+from app.models.organization_role import OrganizationRole
 from app.schemas.rbac import (
     PermissionListResponse,
     PermissionResponse,
@@ -30,6 +36,7 @@ from app.schemas.rbac import (
     RoleUpdate,
 )
 from app.services import rbac_service
+from app.services.members_service import membership_holds_owner_role
 from app.services.rbac_service import (
     DuplicateRoleNameError,
     OrganizationNotFoundError,
@@ -56,7 +63,19 @@ def _to_permission_response(permission) -> PermissionResponse:
     )
 
 
-def _to_detail_response(role) -> RoleDetailResponse:
+def _is_role_customized(role: OrganizationRole) -> bool:
+    if not role.is_system:
+        return False
+    default_perms = set(SYSTEM_ROLE_PERMISSION_NAMES.get(role.name, ()))
+    actual_perms = {p.name for p in role.permissions}
+    return actual_perms != default_perms
+
+
+def _to_detail_response(
+    role: OrganizationRole,
+    member_count: int = 0,
+    is_customized: bool = False,
+) -> RoleDetailResponse:
     permissions = sorted(role.permissions, key=lambda item: item.name)
 
     return RoleDetailResponse(
@@ -67,7 +86,10 @@ def _to_detail_response(role) -> RoleDetailResponse:
         is_system=role.is_system,
         created_at=role.created_at,
         updated_at=role.updated_at,
+        permission_count=len(role.permissions),
         permissions=[_to_permission_response(permission) for permission in permissions],
+        member_count=member_count,
+        is_customized=is_customized,
     )
 
 
@@ -152,6 +174,19 @@ def list_roles(
         current_membership.organization_id,
     )
 
+    counts_query = (
+        select(
+            OrganizationMembership.organization_role_id,
+            func.count(OrganizationMembership.id),
+        )
+        .where(
+            OrganizationMembership.organization_id == current_membership.organization_id,
+            OrganizationMembership.status != OrganizationMembershipStatus.REMOVED,
+        )
+        .group_by(OrganizationMembership.organization_role_id)
+    )
+    counts_map = dict(db.execute(counts_query).all())
+
     return RoleListResponse(
         roles=[
             RoleResponse(
@@ -164,6 +199,8 @@ def list_roles(
                 updated_at=role.updated_at,
                 permission_count=len(role.permissions),
                 permissions=[_to_permission_response(p) for p in role.permissions],
+                member_count=counts_map.get(role.id, 0),
+                is_customized=_is_role_customized(role),
             )
             for role in roles
         ]
@@ -197,7 +234,7 @@ def create_role(
 
     return RoleMutationResponse(
         message=f"Custom role '{role.name}' was created.",
-        role=_to_detail_response(role),
+        role=_to_detail_response(role, member_count=0, is_customized=False),
     )
 
 
@@ -234,7 +271,10 @@ def get_role(
         _raise_for_rbac_error(exc)
         raise
 
-    return _to_detail_response(role)
+    member_count = rbac_service.count_role_memberships(db, role)
+    is_customized = _is_role_customized(role)
+
+    return _to_detail_response(role, member_count=member_count, is_customized=is_customized)
 
 
 @router.patch(
@@ -249,13 +289,20 @@ def update_role(
     ),
     db: Session = Depends(get_db),
 ) -> RoleMutationResponse:
-    """Update a custom role's name, description or permission set."""
+    """Update a custom role's name, description or permission set, or customize a predefined non-owner role."""
     try:
         role = rbac_service.get_organization_role(
             db,
             current_membership.organization_id,
             role_id,
         )
+
+        if role.is_system:
+            if not membership_holds_owner_role(db, current_membership.organization_id, current_membership):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only an organization owner can customize predefined roles.",
+                )
 
         role = rbac_service.update_organization_role(
             db,
@@ -269,9 +316,13 @@ def update_role(
         _raise_for_rbac_error(exc)
         raise
 
+    member_count = rbac_service.count_role_memberships(db, role)
+    is_customized = _is_role_customized(role)
+    role_prefix = "System" if role.is_system else "Custom"
+
     return RoleMutationResponse(
-        message=f"Custom role '{role.name}' was updated.",
-        role=_to_detail_response(role),
+        message=f"{role_prefix} role '{role.name}' was updated.",
+        role=_to_detail_response(role, member_count=member_count, is_customized=is_customized),
     )
 
 

@@ -1,4 +1,7 @@
+from app.models.access_request import AccessRequest, AccessRequestStatus
+from app.models.audit_log import AuditLog
 from app.models.collection import Collection, CollectionStatus, CollectionVisibility
+from app.models.collection_share import CollectionDepartmentShare
 from app.models.chat_turn import ChatTurnIdempotency, ChatTurnStatus
 from app.models.chunk_embedding import ChunkEmbedding
 from app.models.conversation import (
@@ -17,6 +20,7 @@ from app.models.document_review import (
 )
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.message import Message, MessageRole
+from app.models.notification import Notification, NotificationTone, NotificationType
 from app.models.organization import Organization
 from app.models.organization_invitation import (
     OrganizationInvitation,
@@ -39,10 +43,14 @@ from app.models.role_permission import RolePermission
 from app.models.user import User
 
 __all__ = [
+    "AccessRequest",
+    "AccessRequestStatus",
+    "AuditLog",
     "ChatTurnIdempotency",
     "ChatTurnStatus",
     "ChunkEmbedding",
     "Collection",
+    "CollectionDepartmentShare",
     "CollectionStatus",
     "CollectionVisibility",
     "Conversation",
@@ -58,6 +66,9 @@ __all__ = [
     "EmailVerificationToken",
     "Message",
     "MessageRole",
+    "Notification",
+    "NotificationTone",
+    "NotificationType",
     "Organization",
     "OrganizationInvitation",
     "OrganizationInvitationRole",

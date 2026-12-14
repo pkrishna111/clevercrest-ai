@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     llm_api_base_url: str | None = None
     llm_temperature: float = 0.0
     llm_timeout_seconds: int = 30
+    llm_max_output_tokens: int = 2048
     rag_max_context_chars: int = 6000
     rag_default_top_k: int = 5
     rag_default_min_score: float = 0.52

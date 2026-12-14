@@ -17,7 +17,7 @@ enforces domain rules:
 import uuid
 from typing import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -37,6 +37,10 @@ class CollectionError(Exception):
 
 class CollectionNotFoundError(CollectionError):
     """Raised when a collection is not found in the organization."""
+
+
+class DuplicateCollectionShareError(CollectionError):
+    """Raised when a collection is already shared with the specified department."""
 
 
 class DuplicateCollectionNameError(CollectionError):
@@ -100,6 +104,16 @@ def _validate_owner(
     """Validate that the owner exists and has an active membership in the organization."""
     user = db.get(User, owner_id)
     if user is None:
+        # Resilient lookup: check if owner_id was passed as an OrganizationMembership.id
+        membership = db.get(OrganizationMembership, owner_id)
+        if (
+            membership is not None
+            and membership.organization_id == organization_id
+            and membership.status == OrganizationMembershipStatus.ACTIVE
+        ):
+            resolved_user = db.get(User, membership.user_id)
+            if resolved_user is not None:
+                return resolved_user
         raise InvalidOwnerError("Owner user not found.")
 
     stmt = select(OrganizationMembership).where(
@@ -207,7 +221,8 @@ def create_collection(
     resolved_owner_id = owner_id or current_user_id
     if resolved_owner_id is None:
         raise InvalidOwnerError("Collection owner is required.")
-    _validate_owner(db, organization_id, resolved_owner_id)
+    owner_user = _validate_owner(db, organization_id, resolved_owner_id)
+    resolved_owner_id = owner_user.id
 
     # Determine department
     if department_id is not None:
@@ -245,7 +260,22 @@ def create_collection(
     )
 
     db.add(collection)
+    db.flush()
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="collection.created",
+            resource_type="collection",
+            resource_id=str(collection.id),
+            resource_name=collection.name,
+            details=f"Created collection '{collection.name}'.",
+            outcome="success",
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -263,6 +293,7 @@ def update_collection(
     *,
     collection: Collection,
     fields_set: set[str],
+    current_user_id: uuid.UUID | None = None,
     name: str | None = None,
     description: str | None = None,
     owner_id: uuid.UUID | None = None,
@@ -290,8 +321,8 @@ def update_collection(
     if "owner_id" in fields_set:
         if owner_id is None:
             raise InvalidOwnerError("Collection owner cannot be null.")
-        _validate_owner(db, collection.organization_id, owner_id)
-        collection.owner_id = owner_id
+        owner_user = _validate_owner(db, collection.organization_id, owner_id)
+        collection.owner_id = owner_user.id
 
     if "department_id" in fields_set:
         if department_id is not None:
@@ -320,6 +351,20 @@ def update_collection(
             ) from exc
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=collection.organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="collection.updated",
+            resource_type="collection",
+            resource_id=str(collection.id),
+            resource_name=collection.name,
+            details=f"Updated collection '{collection.name}' fields: {', '.join(sorted(fields_set))}.",
+            outcome="success",
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -337,6 +382,7 @@ def delete_collection(
     organization_id: uuid.UUID,
     collection_id: uuid.UUID,
     cascade: bool = False,
+    current_user_id: uuid.UUID | None = None,
 ) -> bool:
     """Delete a collection from the organization.
 
@@ -379,6 +425,21 @@ def delete_collection(
         ).all()
         storage_keys = [v.file_location for v in versions if v.file_location]
 
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="collection.deleted",
+            resource_type="collection",
+            resource_id=str(collection_id),
+            resource_name=collection.name,
+            details=f"Deleted collection '{collection.name}'.",
+            outcome="success",
+        )
+
         # Delete documents (this satisfies the ON DELETE RESTRICT constraint)
         for doc in documents:
             db.delete(doc)
@@ -395,6 +456,291 @@ def delete_collection(
                 pass
         return True
 
+    from app.services.audit_service import record_audit_event, resolve_actor
+    actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+    record_audit_event(
+        db=db,
+        organization_id=organization_id,
+        actor_user_id=actor_id,
+        actor_name=actor_name,
+        action="collection.deleted",
+        resource_type="collection",
+        resource_id=str(collection_id),
+        resource_name=collection.name,
+        details=f"Deleted collection '{collection.name}'.",
+        outcome="success",
+    )
     db.delete(collection)
     db.commit()
     return True
+
+
+def get_accessible_collection_ids(
+    db: Session,
+    membership: OrganizationMembership,
+) -> set[uuid.UUID]:
+    """Calculate the set of active collection IDs accessible to this member in their organization."""
+    from app.models.permission import Permission
+    from app.models.role_permission import RolePermission
+
+    permissions = set(
+        db.scalars(
+            select(Permission.name)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id == membership.organization_role_id)
+        ).all()
+    )
+
+    if "collections.manage" in permissions or "organization.manage" in permissions:
+        # Full administrative access to all active collections
+        return set(
+            db.scalars(
+                select(Collection.id).where(
+                    Collection.organization_id == membership.organization_id,
+                    Collection.status == CollectionStatus.ACTIVE,
+                )
+            ).all()
+        )
+
+    # Resolve all assigned department IDs for this member in this organization (primary and secondary)
+    from app.models.department import Department, DepartmentMembership
+    assigned_dept_ids = list(
+        db.scalars(
+            select(DepartmentMembership.department_id)
+            .join(Department, Department.id == DepartmentMembership.department_id)
+            .where(
+                DepartmentMembership.organization_membership_id == membership.id,
+                Department.organization_id == membership.organization_id,
+            )
+        ).all()
+    )
+
+    # 1. Organization-wide collections: department_id IS NULL
+    conditions = [
+        (Collection.organization_id == membership.organization_id)
+        & (Collection.status == CollectionStatus.ACTIVE)
+        & (Collection.department_id.is_(None))
+    ]
+
+    if assigned_dept_ids:
+        # 2. Collections owned by any of member's assigned departments
+        # 3. Collections explicitly shared with any of member's assigned departments
+        from app.models.collection_share import CollectionDepartmentShare
+        shared_collection_ids = (
+            select(CollectionDepartmentShare.collection_id)
+            .where(CollectionDepartmentShare.department_id.in_(assigned_dept_ids))
+            .scalar_subquery()
+        )
+        conditions.append(
+            (Collection.organization_id == membership.organization_id)
+            & (Collection.status == CollectionStatus.ACTIVE)
+            & (
+                (Collection.department_id.in_(assigned_dept_ids))
+                | (Collection.id.in_(shared_collection_ids))
+            )
+        )
+
+    # 4. User-specific collection grants: collections approved specifically for this user
+    from app.models.access_request import AccessRequest, AccessRequestStatus
+    user_granted_collection_ids = (
+        select(AccessRequest.collection_id)
+        .where(
+            AccessRequest.organization_id == membership.organization_id,
+            AccessRequest.requester_user_id == membership.user_id,
+            AccessRequest.status == AccessRequestStatus.APPROVED.value,
+        )
+        .scalar_subquery()
+    )
+    conditions.append(
+        (Collection.organization_id == membership.organization_id)
+        & (Collection.status == CollectionStatus.ACTIVE)
+        & (Collection.id.in_(user_granted_collection_ids))
+    )
+
+    stmt = select(Collection.id).where(or_(*conditions))
+    return set(db.scalars(stmt).all())
+
+
+def is_collection_accessible(
+    db: Session,
+    membership: OrganizationMembership,
+    collection_id: uuid.UUID,
+) -> bool:
+    """Return whether the specified collection is accessible to the member."""
+    accessible_ids = get_accessible_collection_ids(db, membership)
+    return collection_id in accessible_ids
+
+
+def share_collection_with_department(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    department_id: uuid.UUID,
+    created_by_user_id: uuid.UUID | None = None,
+) -> "CollectionDepartmentShare":
+    """Explicitly share a department collection with another department."""
+    collection = _require_collection(db, organization_id, collection_id)
+    department = _validate_department(db, organization_id, department_id)
+
+    if collection.department_id is None:
+        raise CollectionError("Cannot share an organization-wide collection; it is already accessible to all departments.")
+
+    if collection.department_id == department.id:
+        raise CollectionError("Cannot share a collection with its owning department.")
+
+    from app.models.collection_share import CollectionDepartmentShare
+    existing = db.scalar(
+        select(CollectionDepartmentShare).where(
+            CollectionDepartmentShare.collection_id == collection.id,
+            CollectionDepartmentShare.department_id == department.id,
+        )
+    )
+    if existing is not None:
+        raise DuplicateCollectionShareError(
+            f"Collection '{collection.name}' is already shared with department '{department.name}'."
+        )
+
+    share = CollectionDepartmentShare(
+        organization_id=organization_id,
+        collection_id=collection.id,
+        department_id=department.id,
+        created_by_user_id=created_by_user_id,
+    )
+    db.add(share)
+    try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, created_by_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="collection.shared",
+            resource_type="collection",
+            resource_id=str(collection.id),
+            resource_name=collection.name,
+            details=f"Shared collection '{collection.name}' with department '{department.name}'.",
+            outcome="success",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(share)
+    return share
+
+
+def revoke_collection_share(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    collection_id: uuid.UUID,
+    department_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
+) -> bool:
+    """Revoke cross-department sharing of a collection."""
+    collection = _require_collection(db, organization_id, collection_id)
+    from app.models.collection_share import CollectionDepartmentShare
+    share = db.scalar(
+        select(CollectionDepartmentShare).where(
+            CollectionDepartmentShare.collection_id == collection.id,
+            CollectionDepartmentShare.department_id == department_id,
+        )
+    )
+    if share is None:
+        return False
+
+    from app.models.department import Department
+    dept = db.get(Department, department_id)
+    dept_label = dept.name if dept else str(department_id)
+    db.delete(share)
+    try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="collection.unshared",
+            resource_type="collection",
+            resource_id=str(collection.id),
+            resource_name=collection.name,
+            details=f"Revoked sharing of collection '{collection.name}' with department '{dept_label}'.",
+            outcome="success",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return True
+
+
+def list_collection_shares(
+    db: Session,
+    *,
+    organization_id: uuid.UUID,
+    collection_id: uuid.UUID,
+) -> list["CollectionDepartmentShare"]:
+    """List all department shares for a collection."""
+    collection = _require_collection(db, organization_id, collection_id)
+    from app.models.collection_share import CollectionDepartmentShare
+    return list(
+        db.scalars(
+            select(CollectionDepartmentShare)
+            .options(joinedload(CollectionDepartmentShare.department))
+            .where(
+                CollectionDepartmentShare.collection_id == collection.id,
+                CollectionDepartmentShare.organization_id == organization_id,
+            )
+            .order_by(CollectionDepartmentShare.created_at.asc())
+        ).all()
+    )
+
+
+def get_collection_document_counts(
+    db: Session,
+    organization_id: uuid.UUID,
+    collection_ids: Sequence[uuid.UUID] | None = None,
+    only_published: bool = False,
+) -> dict[uuid.UUID, dict[str, int]]:
+    """Return aggregated document metrics (total, approved, pending) per collection.
+
+    Respects organization tenancy and document lifecycle status.
+    """
+    from sqlalchemy import case, func
+    from app.models.document import Document, DocumentStatus
+
+    approved_cond = or_(
+        Document.published_version_id.isnot(None),
+        Document.active_knowledge_version_id.isnot(None),
+        Document.approval_status == "published",
+    )
+
+    stmt = select(
+        Document.collection_id,
+        func.count(Document.id).label("total"),
+        func.count(case((approved_cond, 1))).label("approved"),
+        func.count(case((~approved_cond, 1))).label("pending"),
+    ).where(
+        Document.organization_id == organization_id,
+        Document.status == DocumentStatus.ACTIVE,
+    )
+
+    if collection_ids:
+        stmt = stmt.where(Document.collection_id.in_(collection_ids))
+    if only_published:
+        stmt = stmt.where(approved_cond)
+
+    stmt = stmt.group_by(Document.collection_id)
+    rows = db.execute(stmt).all()
+
+    counts: dict[uuid.UUID, dict[str, int]] = {}
+    for row in rows:
+        counts[row.collection_id] = {
+            "total": int(row.total or 0),
+            "approved": int(row.approved or 0),
+            "pending": int(row.pending or 0),
+        }
+    return counts

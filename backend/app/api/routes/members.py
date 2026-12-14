@@ -15,13 +15,15 @@ The legacy `OrganizationMembership.role` enum is never consulted or written.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
 from app.db.session import get_db
 from app.models.organization_membership import OrganizationMembership
 from app.schemas.member import (
+    DepartmentAssignmentSummary,
+    MemberDepartmentUpdate,
     MemberListResponse,
     MemberMutationResponse,
     MemberResponse,
@@ -46,10 +48,22 @@ router = APIRouter(
 
 
 def _to_member_response(record: members_service.MemberRecord) -> MemberResponse:
+    dept_id = record.department.id if record.department else None
+    dept_name = record.department.name if record.department else None
+    departments = [
+        DepartmentAssignmentSummary(
+            id=d.id,
+            name=d.name,
+            is_primary=d.is_primary,
+        )
+        for d in (record.departments or [])
+    ]
+    email = None if record.is_masked else record.user.email
+    is_email_verified = None if record.is_masked else record.user.is_email_verified
     return MemberResponse(
         id=record.membership.id,
         user_id=record.user.id,
-        email=record.user.email,
+        email=email,
         first_name=record.user.first_name,
         last_name=record.user.last_name,
         membership_status=record.membership.status.value,
@@ -57,7 +71,10 @@ def _to_member_response(record: members_service.MemberRecord) -> MemberResponse:
         role_name=record.role.name,
         role_is_system=record.role.is_system,
         joined_at=record.membership.created_at,
-        is_email_verified=record.user.is_email_verified,
+        is_email_verified=is_email_verified,
+        department_id=dept_id,
+        department_name=dept_name,
+        departments=departments,
     )
 
 
@@ -113,20 +130,24 @@ def _raise_for_members_error(exc: Exception) -> None:
     response_model=MemberListResponse,
 )
 def list_members(
+    query: str | None = Query(default=None, alias="query"),
+    search: str | None = Query(default=None, alias="search"),
+    department_id: UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
     current_membership: OrganizationMembership = Depends(
         require_permission("members.view")
     ),
     db: Session = Depends(get_db),
 ) -> MemberListResponse:
-    """List every membership in this organization.
-
-    Suspended and removed memberships are included. Removal is soft, so a
-    removed member still has a row and has to stay visible for an administrator
-    to reactivate.
-    """
+    """List memberships in this organization based on role visibility rules."""
+    search_term = search or query
     records = members_service.list_members(
         db,
         current_membership.organization_id,
+        actor_membership=current_membership,
+        search=search_term,
+        department_id=department_id,
+        status_filter=status,
     )
 
     return MemberListResponse(
@@ -216,5 +237,41 @@ def update_member_status(
 
     return MemberMutationResponse(
         message=message,
+        member=_to_member_response(record),
+    )
+
+
+@router.patch(
+    "/{organization_id}/members/{member_id}/department",
+    response_model=MemberMutationResponse,
+)
+def update_member_department(
+    organization_id: UUID,
+    member_id: UUID,
+    payload: MemberDepartmentUpdate,
+    current_membership: OrganizationMembership = Depends(
+        require_permission("members.manage")
+    ),
+    db: Session = Depends(get_db),
+) -> MemberMutationResponse:
+    """Assign or unassign a member's primary department.
+
+    Requires members.manage permission. Setting department_id to null unassigns
+    the member from their department.
+    """
+    try:
+        record = members_service.set_member_department(
+            db,
+            current_membership.organization_id,
+            member_id,
+            payload.department_id,
+            current_user_id=current_membership.user_id,
+        )
+    except Exception as exc:
+        _raise_for_members_error(exc)
+        raise
+
+    return MemberMutationResponse(
+        message="Member department updated successfully.",
         member=_to_member_response(record),
     )

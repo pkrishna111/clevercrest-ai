@@ -57,6 +57,8 @@ export interface BackendCollectionResponse {
   created_at: string
   updated_at: string
   document_count: number
+  approved_document_count?: number
+  pending_approval_document_count?: number
 }
 
 export interface CollectionSummary {
@@ -173,8 +175,8 @@ export function mapToCollectionSummary(raw: BackendCollectionResponse): Collecti
     (raw.owner ? `${raw.owner.first_name} ${raw.owner.last_name || ''}`.trim() : 'Organization')
 
   const documentCount = raw.document_count || 0
-  const approvedCount = 0
-  const awaitingApprovalCount = 0
+  const approvedCount = raw.approved_document_count ?? (raw.document_count || 0)
+  const awaitingApprovalCount = raw.pending_approval_document_count ?? 0
   const processingCount = 0
 
   return {
@@ -473,6 +475,131 @@ export async function deleteCollection(
     }
 
     return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+
+export interface CollectionShare {
+  id: string
+  organization_id: string
+  collection_id: string
+  department_id: string
+  department_name?: string
+  created_at: string
+}
+
+export type ListCollectionSharesResult =
+  | { kind: 'success'; shares: CollectionShare[] }
+  | { kind: 'unauthenticated' }
+  | { kind: 'forbidden' }
+  | { kind: 'error'; status: number; message?: string }
+  | { kind: 'network' }
+
+export type MutateCollectionShareResult =
+  | { kind: 'success'; share?: CollectionShare }
+  | { kind: 'unauthenticated' }
+  | { kind: 'forbidden' }
+  | { kind: 'conflict'; message: string }
+  | { kind: 'error'; status: number; message?: string }
+  | { kind: 'network' }
+
+export async function listCollectionShares(
+  collectionId: string,
+  organizationId?: string,
+): Promise<ListCollectionSharesResult> {
+  try {
+    const tenantId = await resolveTenantId(organizationId)
+    if (!tenantId) return { kind: 'unauthenticated' }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${tenantId}/collections/${collectionId}/shares`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      },
+    )
+
+    if (!response.ok) {
+      if (response.status === 401) return { kind: 'unauthenticated' }
+      if (response.status === 403) return { kind: 'forbidden' }
+      return { kind: 'error', status: response.status }
+    }
+
+    const data = (await response.json()) as { shares: CollectionShare[] }
+    return { kind: 'success', shares: data.shares || [] }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+export async function shareCollectionWithDepartment(
+  collectionId: string,
+  departmentId: string,
+  organizationId?: string,
+): Promise<MutateCollectionShareResult> {
+  try {
+    const tenantId = await resolveTenantId(organizationId)
+    if (!tenantId) return { kind: 'unauthenticated' }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${tenantId}/collections/${collectionId}/shares`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ department_id: departmentId }),
+      },
+    )
+
+    if (!response.ok) {
+      const err = (await response.json().catch(() => ({}))) as { detail?: string }
+      const detail = err.detail || 'Failed to share collection.'
+      if (response.status === 401) return { kind: 'unauthenticated' }
+      if (response.status === 403) return { kind: 'forbidden' }
+      if (response.status === 409) return { kind: 'conflict', message: detail }
+      return { kind: 'error', status: response.status, message: detail }
+    }
+
+    const data = (await response.json()) as CollectionShare
+    return { kind: 'success', share: data }
+  } catch {
+    return { kind: 'network' }
+  }
+}
+
+export async function revokeCollectionShare(
+  collectionId: string,
+  departmentId: string,
+  organizationId?: string,
+): Promise<MutateCollectionShareResult> {
+  try {
+    const tenantId = await resolveTenantId(organizationId)
+    if (!tenantId) return { kind: 'unauthenticated' }
+
+    const response = await fetch(
+      `${apiBaseUrl}/organizations/${tenantId}/collections/${collectionId}/shares/${departmentId}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      },
+    )
+
+    if (!response.ok) {
+      const err = (await response.json().catch(() => ({}))) as { detail?: string }
+      const detail = err.detail || 'Failed to revoke collection share.'
+      if (response.status === 401) return { kind: 'unauthenticated' }
+      if (response.status === 403) return { kind: 'forbidden' }
+      return { kind: 'error', status: response.status, message: detail }
+    }
+
+    return { kind: 'success' }
   } catch {
     return { kind: 'network' }
   }

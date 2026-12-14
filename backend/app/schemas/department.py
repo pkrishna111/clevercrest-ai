@@ -43,6 +43,7 @@ class DepartmentResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    member_count: int = 0
 
 
 class DepartmentDetailResponse(DepartmentResponse):
@@ -164,7 +165,7 @@ class DepartmentMemberResponse(BaseModel):
 
     membership_id: UUID
     user_id: UUID
-    email: str
+    email: str | None = None
     first_name: str
     last_name: str | None
     role_id: UUID
@@ -172,7 +173,8 @@ class DepartmentMemberResponse(BaseModel):
     role_is_system: bool
     membership_status: str
     joined_at: datetime
-    is_email_verified: bool
+    is_email_verified: bool | None = None
+    is_primary: bool = False
 
 
 class DepartmentMemberListResponse(BaseModel):

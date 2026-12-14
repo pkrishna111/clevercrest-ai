@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Plus, FileText } from 'lucide-react'
 import { getCollections } from '../../app/collections/collectionsApi'
 import {
   getDocuments,
@@ -12,6 +13,15 @@ import {
   resolveActiveOrganization,
 } from '../roles-permissions/rolesPermissionsApi'
 import { routePaths } from '../../app/router/routes'
+import { PageContainer } from '../../components/ui/PageContainer'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { Tabs, type TabItem } from '../../components/ui/Tabs'
+import { SearchInput } from '../../components/ui/SearchInput'
+import { Button } from '../../components/ui/Button'
+import { EmptyState } from '../../components/ui/EmptyState'
+import { Select } from '../../components/ui/Select'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { KnowledgeFilterBar } from '../../components/ui/KnowledgeFilterBar'
 import { DocumentTable } from './components/DocumentTable'
 
 type ViewTab = 'all' | 'mine'
@@ -25,6 +35,7 @@ type DocumentsRenderState =
       mySubmissions: DocumentListEntry[]
       canManage: boolean
       orgName: string
+      orgId: string
     }
   | { kind: 'error' }
 
@@ -32,6 +43,8 @@ export function DocumentsPage() {
   const [state, setState] = useState<DocumentsRenderState>({ kind: 'loading' })
   const [viewTab, setViewTab] = useState<ViewTab>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedCollection, setSelectedCollection] = useState<string>('all')
 
   useEffect(() => {
     let cancelled = false
@@ -81,6 +94,7 @@ export function DocumentsPage() {
           mySubmissions: mySubmissionsResult.kind === 'success' ? mySubmissionsResult.documents : [],
           canManage,
           orgName: activeOrg.name,
+          orgId: activeOrg.id,
         })
         return
       }
@@ -97,141 +111,223 @@ export function DocumentsPage() {
     return viewTab === 'all' ? state.allDocuments : state.mySubmissions
   }, [state, viewTab])
 
+  // Extract unique collections from current list for filtering
+  const availableCollections = useMemo(() => {
+    if (state.kind !== 'success') return []
+    const map = new Map<string, string>()
+    for (const d of state.allDocuments) {
+      if (!map.has(d.collectionId)) {
+        map.set(d.collectionId, d.collectionName)
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }))
+  }, [state])
+
   const filteredDocuments = useMemo(() => {
-    if (statusFilter === 'all') return currentList
-    return currentList.filter(
-      (entry) => (entry.raw?.status || entry.document.status).toLowerCase() === statusFilter,
-    )
-  }, [currentList, statusFilter])
+    let list = currentList
+
+    // Status filter
+    if (statusFilter !== 'all') {
+      list = list.filter(
+        (entry) => (entry.raw?.status || entry.document.status).toLowerCase() === statusFilter,
+      )
+    }
+
+    // Collection filter
+    if (selectedCollection !== 'all') {
+      list = list.filter((entry) => entry.collectionId === selectedCollection)
+    }
+
+    // Search query filter
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim()
+      list = list.filter(
+        (entry) =>
+          entry.document.name.toLowerCase().includes(q) ||
+          entry.collectionName.toLowerCase().includes(q) ||
+          entry.document.uploaderName.toLowerCase().includes(q) ||
+          entry.document.fileType.toLowerCase().includes(q) ||
+          (entry.raw?.tags && entry.raw.tags.some((t) => t.toLowerCase().includes(q))),
+      )
+    }
+
+    return list
+  }, [currentList, statusFilter, selectedCollection, searchQuery])
+
+  const tabItems: TabItem[] = useMemo(() => {
+    const allCount = state.kind === 'success' ? state.allDocuments.length : 0
+    const mineCount = state.kind === 'success' ? state.mySubmissions.length : 0
+    return [
+      {
+        id: 'all',
+        label: 'All Published Knowledge',
+        count: allCount,
+      },
+      {
+        id: 'mine',
+        label: 'My Submissions',
+        count: mineCount,
+      },
+    ]
+  }, [state])
 
   return (
-    <section className="documents-page" aria-labelledby="documents-title">
-      <header className="documents-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">
-          Knowledge {state.kind === 'success' ? `· ${state.orgName}` : ''}
-        </p>
-        <h1 id="documents-title" className="documents-title">Documents</h1>
-        <p className="documents-subheading">
-          Controlled knowledge assets with version, status, and approval history in{' '}
-          <strong>{state.kind === 'success' ? state.orgName : 'your organization'}</strong>.
-          Every document belongs to a collection and carries its own review state.
-        </p>
-      </header>
+    <PageContainer>
+      <PageHeader
+        title="Documents"
+        contextPill={state.kind === 'success' ? `Knowledge · ${state.orgName}` : 'Organization Knowledge'}
+        description={`Controlled knowledge assets with version, status, and approval history in ${
+          state.kind === 'success' ? state.orgName : 'your organization'
+        }. Every document belongs to a shelf and carries its own review state.`}
+        actions={
+          state.kind === 'success' && state.canManage ? (
+            <Link to={routePaths.documentUpload} style={{ textDecoration: 'none' }}>
+              <Button variant="primary" iconLeft={<Plus size={16} />}>
+                Add knowledge
+              </Button>
+            </Link>
+          ) : undefined
+        }
+      />
 
       {state.kind === 'loading' && (
-        <p className="documents-state" role="status" aria-live="polite">
-          Loading documents…
-        </p>
-      )}
-
-      {state.kind === 'error' && (
-        <div className="documents-state documents-state-error" role="alert" aria-live="assertive">
-          <p className="eyebrow">Unavailable</p>
-          <p>Documents could not be loaded. Return shortly or sign out if the issue continues.</p>
+        <div style={{ padding: 'var(--space-8) 0', textAlign: 'center' }}>
+          <p style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-body)' }}>
+            Loading organization documents…
+          </p>
         </div>
       )}
 
+      {state.kind === 'error' && (
+        <EmptyState
+          title="Documents Unavailable"
+          description="Documents could not be loaded for your organization. Please ensure your active organization is selected or refresh."
+          showCrestMark
+        />
+      )}
+
       {state.kind === 'success' && (
-        <>
+        <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
           {/* Main Navigation Tabs: All Knowledge vs My Submissions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', margin: 'var(--space-4) 0' }}>
-            <button
-              type="button"
-              className={viewTab === 'all' ? 'upload-button-primary' : 'upload-button-secondary'}
-              onClick={() => {
-                setViewTab('all')
-                setStatusFilter('all')
-              }}
-              style={{ fontSize: '0.85rem' }}
-            >
-              All Published Knowledge ({state.allDocuments.length})
-            </button>
-            <button
-              type="button"
-              className={viewTab === 'mine' ? 'upload-button-primary' : 'upload-button-secondary'}
-              onClick={() => {
-                setViewTab('mine')
-                setStatusFilter('all')
-              }}
-              style={{ fontSize: '0.85rem' }}
-            >
-              My Submissions ({state.mySubmissions.length})
-            </button>
-          </div>
+          <Tabs
+            tabs={tabItems}
+            activeTab={viewTab}
+            onChange={(tabId) => {
+              setViewTab(tabId as ViewTab)
+              setStatusFilter('all')
+            }}
+          />
 
-          <div className="documents-controls" style={{ flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-              <p className="eyebrow documents-summary">
-                {`${filteredDocuments.length} of ${currentList.length} documents`}
-              </p>
-              {/* Lifecycle status filter tabs */}
-              <div
-                role="group"
-                aria-label="Filter documents by status"
-                style={{
-                  display: 'inline-flex',
-                  background: 'var(--color-surface, #1e1e24)',
-                  padding: '2px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--color-border, #333)',
-                }}
-              >
-                {(['all', 'active', 'archived'] as const).map((filter) => (
-                  <button
-                    key={filter}
-                    type="button"
-                    onClick={() => setStatusFilter(filter)}
-                    style={{
-                      padding: '0.2rem 0.6rem',
-                      fontSize: '0.75rem',
-                      textTransform: 'capitalize',
-                      fontWeight: statusFilter === filter ? 600 : 400,
-                      background: statusFilter === filter ? 'var(--color-brand, #2563eb)' : 'transparent',
-                      color: statusFilter === filter ? '#fff' : 'var(--color-muted, #888)',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {filter}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {/* Controls bar: KnowledgeFilterBar with standard 2-row layout */}
+          <KnowledgeFilterBar
+            search={
+              <SearchInput
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onClear={() => setSearchQuery('')}
+                placeholder="Search documents by name, tag, or uploader…"
+                aria-label="Search documents"
+              />
+            }
+            statusFilter={
+              <SegmentedControl<StatusFilter>
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'active', label: 'Active' },
+                  { value: 'archived', label: 'Archived' },
+                ]}
+                ariaLabel="Filter documents by status"
+              />
+            }
+            filter={
+              availableCollections.length > 1 ? (
+                <Select
+                  value={selectedCollection}
+                  onChange={(e) => setSelectedCollection(e.target.value)}
+                  aria-label="Filter by collection"
+                  options={[
+                    { value: 'all', label: 'All collections' },
+                    ...availableCollections.map((col) => ({ value: col.id, label: col.name })),
+                  ]}
+                />
+              ) : undefined
+            }
+            actions={
+              (searchQuery || selectedCollection !== 'all' || statusFilter !== 'all') ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSelectedCollection('all')
+                    setStatusFilter('all')
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+            count={
+              <span>
+                Showing {filteredDocuments.length} of {currentList.length} documents
+              </span>
+            }
+          />
 
-            {state.canManage && (
-              <Link className="documents-action" to={routePaths.documentUpload}>
-                Add knowledge
-              </Link>
-            )}
-          </div>
-
+          {/* Results Summary & Document Table */}
           {filteredDocuments.length === 0 ? (
-            <div className="documents-empty">
-              <p>
-                {viewTab === 'mine'
-                  ? 'You have not submitted any documents in this organization yet.'
-                  : statusFilter === 'all'
-                    ? 'No documents have been added to this organization yet.'
-                    : `No ${statusFilter} documents found in this organization.`}
-              </p>
-              {state.canManage && statusFilter === 'all' && (
-                <Link className="documents-action" to={routePaths.documentUpload}>
-                  Add knowledge
-                </Link>
-              )}
-            </div>
+            <EmptyState
+              title={
+                searchQuery || selectedCollection !== 'all' || statusFilter !== 'all'
+                  ? 'No matching documents'
+                  : viewTab === 'mine'
+                    ? 'No submissions yet'
+                    : 'No documents in organization'
+              }
+              description={
+                searchQuery || selectedCollection !== 'all' || statusFilter !== 'all'
+                  ? 'Try adjusting your filters or search keywords.'
+                  : viewTab === 'mine'
+                    ? 'You have not submitted any documents to this organization yet.'
+                    : 'Add documents to collections to build your organization knowledge base.'
+              }
+              icon={<FileText size={36} style={{ color: 'var(--color-muted)' }} />}
+              action={
+                state.canManage ? (
+                  <Link to={routePaths.documentUpload} style={{ textDecoration: 'none' }}>
+                    <Button variant="primary" iconLeft={<Plus size={16} />}>
+                      Add knowledge
+                    </Button>
+                  </Link>
+                ) : undefined
+              }
+            />
           ) : (
-            <DocumentTable documents={filteredDocuments} />
+            <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+              <DocumentTable
+                documents={filteredDocuments}
+                orgId={state.orgId}
+                canDownload={true}
+              />
+            </div>
           )}
 
-          <p className="documents-footnote">
-            Documents are persisted securely with tenant isolation, checksum verification, and version tracking. Access is governed by your organization role and permissions.
-          </p>
-        </>
+          <footer
+            style={{
+              paddingTop: 'var(--space-4)',
+              borderTop: '1px solid var(--color-border)',
+              color: 'var(--color-muted)',
+              fontSize: 'var(--font-size-metadata)',
+              lineHeight: 1.55,
+            }}
+          >
+            Documents are persisted securely with tenant isolation, SHA-256 checksum verification, and version tracking. Access is governed by your organization role and permissions.
+          </footer>
+        </div>
       )}
-    </section>
+    </PageContainer>
   )
 }
 

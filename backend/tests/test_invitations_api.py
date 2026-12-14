@@ -22,11 +22,18 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from members_test_support import (
-    SEND_INVITATION_EMAIL,
-    OrganizationApiTestCase,
-    TestSessionLocal,
-)
+try:
+    from tests.members_test_support import (
+        SEND_INVITATION_EMAIL,
+        OrganizationApiTestCase,
+        TestSessionLocal,
+    )
+except ImportError:
+    from members_test_support import (
+        SEND_INVITATION_EMAIL,
+        OrganizationApiTestCase,
+        TestSessionLocal,
+    )
 
 from app.core.config import settings
 from app.core.tokens import hash_token

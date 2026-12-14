@@ -47,8 +47,9 @@ target_metadata = Base.metadata
 def run_migrations_offline() -> None:
     """Run migrations in offline mode."""
 
+    url = config.get_main_option("sqlalchemy.url") or database_url.render_as_string(hide_password=False)
     context.configure(
-        url=database_url.render_as_string(hide_password=False),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -70,13 +71,25 @@ def run_migrations_online() -> None:
         with context.begin_transaction():
             context.run_migrations()
     else:
-        with engine.connect() as connection:
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-            )
-            with context.begin_transaction():
-                context.run_migrations()
+        url_override = config.get_main_option("sqlalchemy.url")
+        if url_override:
+            from sqlalchemy import create_engine
+            target_engine = create_engine(url_override)
+            with target_engine.connect() as connection:
+                context.configure(
+                    connection=connection,
+                    target_metadata=target_metadata,
+                )
+                with context.begin_transaction():
+                    context.run_migrations()
+        else:
+            with engine.connect() as connection:
+                context.configure(
+                    connection=connection,
+                    target_metadata=target_metadata,
+                )
+                with context.begin_transaction():
+                    context.run_migrations()
 
 
 if context.is_offline_mode():

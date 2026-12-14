@@ -43,6 +43,8 @@ export interface RoleSummary {
   description: string | null
   is_system: boolean
   permission_count?: number
+  member_count?: number
+  is_customized?: boolean
   permissions?: RolePermission[]
   created_at: string
   updated_at: string
@@ -63,6 +65,7 @@ export interface OrganizationMembershipSummary {
   name: string
   slug: string
   status: string
+  logo_url?: string | null
   role_id: string
   role_name: string
   role_is_system: boolean
@@ -121,11 +124,11 @@ export type RoleResult =
 export type RoleMutationResult =
   | { kind: 'success'; message: string; role: RoleDetail | null }
   | { kind: 'unauthenticated' }
-  | { kind: 'forbidden'; status: number }
+  | { kind: 'forbidden'; status: number; message?: string }
   | { kind: 'not_found' }
   | { kind: 'conflict'; message: string }
   | { kind: 'validation'; message: string }
-  | { kind: 'error'; status: number }
+  | { kind: 'error'; status: number; message?: string }
   | { kind: 'network' }
 
 /** A user-correctable problem with a submitted role form. */
@@ -187,13 +190,6 @@ function mapPermissionsStatus(status: number): PermissionsResult | null {
 }
 
 function mapRoleStatus(status: number): RoleResult | null {
-  if (status === 401) return { kind: 'unauthenticated' }
-  if (status === 403) return { kind: 'forbidden', status }
-  if (status === 404) return { kind: 'not_found' }
-  return null
-}
-
-function mapMutationStatus(status: number): RoleMutationResult | null {
   if (status === 401) return { kind: 'unauthenticated' }
   if (status === 403) return { kind: 'forbidden', status }
   if (status === 404) return { kind: 'not_found' }
@@ -359,27 +355,19 @@ export async function createRole(
       return { kind: 'success', message: body.message, role: body.role }
     }
 
-    const mapped = mapMutationStatus(response.status)
+    if (response.status === 401) return { kind: 'unauthenticated' }
+    if (response.status === 403) return { kind: 'forbidden', status: 403, message: await readErrorMessage(response) }
+    if (response.status === 404) return { kind: 'not_found' }
+    if (response.status === 409) return { kind: 'conflict', message: await readErrorMessage(response) }
+    if (response.status === 422) return { kind: 'validation', message: await readErrorMessage(response) }
 
-    if (mapped) return mapped
-
-    // A duplicate name inside the organization is a conflict, not a generic
-    // failure, so it is surfaced with the server's own wording.
-    if (response.status === 409) {
-      return { kind: 'conflict', message: await readErrorMessage(response) }
-    }
-
-    if (response.status === 422) {
-      return { kind: 'validation', message: await readErrorMessage(response) }
-    }
-
-    return { kind: 'error', status: response.status }
+    return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
   } catch {
     return { kind: 'network' }
   }
 }
 
-/** Update a custom role. Only the provided keys are sent to the backend. */
+/** Update a custom role or customize a predefined system role. Only the provided keys are sent to the backend. */
 export async function updateRole(
   organizationId: string,
   roleId: string,
@@ -410,19 +398,13 @@ export async function updateRole(
       return { kind: 'success', message: payload.message, role: payload.role }
     }
 
-    const mapped = mapMutationStatus(response.status)
+    if (response.status === 401) return { kind: 'unauthenticated' }
+    if (response.status === 403) return { kind: 'forbidden', status: 403, message: await readErrorMessage(response) }
+    if (response.status === 404) return { kind: 'not_found' }
+    if (response.status === 409) return { kind: 'conflict', message: await readErrorMessage(response) }
+    if (response.status === 422) return { kind: 'validation', message: await readErrorMessage(response) }
 
-    if (mapped) return mapped
-
-    if (response.status === 409) {
-      return { kind: 'conflict', message: await readErrorMessage(response) }
-    }
-
-    if (response.status === 422) {
-      return { kind: 'validation', message: await readErrorMessage(response) }
-    }
-
-    return { kind: 'error', status: response.status }
+    return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
   } catch {
     return { kind: 'network' }
   }
@@ -448,19 +430,13 @@ export async function deleteRole(
       return { kind: 'success', message: body.message, role: body.role }
     }
 
-    const mapped = mapMutationStatus(response.status)
+    if (response.status === 401) return { kind: 'unauthenticated' }
+    if (response.status === 403) return { kind: 'forbidden', status: 403, message: await readErrorMessage(response) }
+    if (response.status === 404) return { kind: 'not_found' }
+    if (response.status === 409) return { kind: 'conflict', message: await readErrorMessage(response) }
+    if (response.status === 422) return { kind: 'validation', message: await readErrorMessage(response) }
 
-    if (mapped) return mapped
-
-    if (response.status === 409) {
-      return { kind: 'conflict', message: await readErrorMessage(response) }
-    }
-
-    if (response.status === 422) {
-      return { kind: 'validation', message: await readErrorMessage(response) }
-    }
-
-    return { kind: 'error', status: response.status }
+    return { kind: 'error', status: response.status, message: await readErrorMessage(response) }
   } catch {
     return { kind: 'network' }
   }
@@ -568,7 +544,7 @@ export function roleMutationErrorMessage(result: RoleMutationResult): string | n
     case 'validation':
       return result.message
     case 'forbidden':
-      return 'You do not have permission to manage roles in this organization.'
+      return result.message || 'You do not have permission to manage roles in this organization.'
     case 'not_found':
       return 'That role no longer exists. Refresh the list and try again.'
     case 'unauthenticated':
@@ -576,6 +552,122 @@ export function roleMutationErrorMessage(result: RoleMutationResult): string | n
     case 'network':
       return 'The server could not be reached. Check your connection and try again.'
     case 'error':
-      return `The request failed with status ${result.status}.`
+      return result.message || `The request failed with status ${result.status}.`
   }
+}
+
+// --- Domain Grouping for Role Studio ---------------------------------------
+
+export interface PermissionDomainMeta {
+  id: string
+  label: string
+  description: string
+  icon: string
+}
+
+export const PERMISSION_DOMAINS: readonly PermissionDomainMeta[] = [
+  {
+    id: 'organization',
+    label: 'Organization',
+    description: 'Root organization identity, operational status, and tenant metadata.',
+    icon: 'Building2',
+  },
+  {
+    id: 'members',
+    label: 'Members & Directory',
+    description: 'Member directory visibility, user invitations, role assignments, and lifecycle status.',
+    icon: 'Users',
+  },
+  {
+    id: 'roles',
+    label: 'Roles & Permissions',
+    description: 'Role catalogue inspection, custom role authoring, and granular permissions.',
+    icon: 'KeyRound',
+  },
+  {
+    id: 'documents',
+    label: 'Documents & Knowledge',
+    description: 'Document uploads, content inspection, binary downloads, governance review, and approvals.',
+    icon: 'Files',
+  },
+  {
+    id: 'processing',
+    label: 'Processing Engine',
+    description: 'Document processing queues, ingestion job monitoring, and failure retries.',
+    icon: 'Cpu',
+  },
+  {
+    id: 'collections',
+    label: 'Collections',
+    description: 'Logical knowledge groupings, access policies, and cross-department sharing.',
+    icon: 'FolderKanban',
+  },
+  {
+    id: 'audit_logs',
+    label: 'Audit & Compliance',
+    description: 'Immutable operational audit trails, security logging, and access verification.',
+    icon: 'ScrollText',
+  },
+  {
+    id: 'settings',
+    label: 'Settings & Governance',
+    description: 'Organization-wide operational policies, thresholds, and administrative preferences.',
+    icon: 'Settings',
+  },
+  {
+    id: 'departments',
+    label: 'Departments',
+    description: 'Department structures, organizational units, and member department assignments.',
+    icon: 'Network',
+  },
+] as const
+
+export interface PermissionDomainGroup {
+  id: string
+  label: string
+  description: string
+  icon: string
+  permissions: RolePermission[]
+}
+
+/**
+ * Organizes the 24 global permissions into the 9 canonical enterprise domains.
+ */
+export function groupPermissionsIntoDomains(
+  permissions: readonly RolePermission[],
+): PermissionDomainGroup[] {
+  const map: Record<string, RolePermission[]> = {}
+  for (const domain of PERMISSION_DOMAINS) {
+    map[domain.id] = []
+  }
+
+  for (const perm of permissions) {
+    const [domain] = perm.name.split('.')
+    if (map[domain]) {
+      map[domain].push(perm)
+    } else {
+      if (!map['other']) map['other'] = []
+      map['other'].push(perm)
+    }
+  }
+
+  const result: PermissionDomainGroup[] = PERMISSION_DOMAINS.map((domain) => ({
+    id: domain.id,
+    label: domain.label,
+    description: domain.description,
+    icon: domain.icon,
+    permissions: map[domain.id] || [],
+  }))
+
+  if (map['other'] && map['other'].length > 0) {
+    result.push({
+      id: 'other',
+      label: 'Other Permissions',
+      description: 'Additional granular system permissions.',
+      icon: 'Shield',
+      permissions: map['other'],
+    })
+  }
+
+  return result
 }

@@ -32,8 +32,13 @@ function mapCitationToSource(c: MessageSourceCitation, index: number): Source {
   return {
     id: `${c.document_id}-${c.document_version_id}-${c.page_number ?? index}`,
     title: `${c.document_name}${pageLabel}`,
+    documentName: c.document_name,
     version: `v${c.version_number}`,
-    status: 'approved',
+    collectionName: c.collection_name,
+    pageNumber: c.page_number,
+    snippet: c.snippet,
+    documentId: c.document_id,
+    documentVersionId: c.document_version_id,
   }
 }
 
@@ -273,7 +278,7 @@ export function AIAssistantPage() {
     // Auto-create a conversation if none exists
     let targetConvId = activeConversationId
     if (!targetConvId) {
-      const createRes = await createConversation(undefined, question.slice(0, 50))
+      const createRes = await createConversation()
       if (createRes.kind === 'success') {
         setConversations((prev) => [createRes.conversation, ...prev])
         setActiveConversationId(createRes.conversation.id)
@@ -319,7 +324,7 @@ export function AIAssistantPage() {
     if (!isActiveRef.current || activeConversationIdRef.current !== targetConvId) return
 
     if (result.kind === 'success') {
-      const { user_message, assistant_message, sources } = result.data
+      const { user_message, assistant_message, sources, conversation_title } = result.data
       setTurns((previous) => {
         const withoutOptimistic = previous.filter((t) => t.id !== `user-${requestId}`)
         const withoutDupUser = withoutOptimistic.filter((t) => t.id !== user_message.id)
@@ -338,6 +343,24 @@ export function AIAssistantPage() {
           },
         ]
       })
+
+      // Update conversations list: apply new title if auto-generated, bump updated_at, and re-sort
+      setConversations((prev) => {
+        const updated = prev.map((conv) => {
+          if (conv.id === targetConvId) {
+            return {
+              ...conv,
+              title: conversation_title || conv.title,
+              updated_at: new Date().toISOString(),
+            }
+          }
+          return conv
+        })
+        return [...updated].sort(
+          (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+        )
+      })
+
       setStatus('idle')
       lastTurnIdRef.current = null
       setSavedDraft('')
@@ -414,32 +437,18 @@ export function AIAssistantPage() {
 
   return (
     <div className="ai-assistant-container">
-      <ConversationList
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        isLoading={isLoadingConversations}
-        isActionLoading={isActionLoading}
-        error={conversationError}
-        onSelectConversation={handleSelectConversation}
-        onNewConversation={() => void handleNewConversation()}
-        onRenameConversation={handleRenameConversation}
-        onDeleteConversation={handleDeleteConversation}
-        onDismissError={() => setConversationError(null)}
-      />
-
       <section className="ai-assistant-page" aria-labelledby="ai-assistant-title">
-        <header className="ai-assistant-header">
-          <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-          <p className="eyebrow">Knowledge</p>
-          <h1 id="ai-assistant-title" className="ai-assistant-title">AI Assistant</h1>
-          <p className="ai-assistant-subcopy">
-            Ask about your organization&apos;s knowledge. CleverCrest answers from
-            approved, fully processed documents and shows the metadata of every
-            source it used.
-          </p>
-        </header>
-
         <div className="ai-thread">
+          <header className="ai-assistant-header">
+            <div className="crest-divider" aria-hidden="true"><span /><span /></div>
+            <p className="eyebrow">Knowledge</p>
+            <h1 id="ai-assistant-title" className="ai-assistant-title">AI Assistant</h1>
+            <p className="ai-assistant-subcopy">
+              Ask about your organization&apos;s knowledge. CleverCrest answers from
+              approved, fully processed documents and shows the metadata of every
+              source it used.
+            </p>
+          </header>
           {isLoadingMessages ? (
             <div className="ai-turn">
               <div className="ai-status" role="status" aria-live="polite">
@@ -520,25 +529,40 @@ export function AIAssistantPage() {
             </div>
           )}
 
+          {!hasConversation && (
+            <SuggestedPrompts
+              prompts={suggestedPrompts}
+              onSelect={(prompt) => handleSuggestedPrompt(prompt.prompt)}
+            />
+          )}
+
           <div ref={threadEndRef} aria-hidden="true" />
         </div>
 
-        {!hasConversation && (
-          <SuggestedPrompts
-            prompts={suggestedPrompts}
-            onSelect={(prompt) => handleSuggestedPrompt(prompt.prompt)}
+        <div className="ai-composer-dock">
+          <p className="ai-preview-notice">{AI_ASSISTANT_STATUS.message}</p>
+
+          <Composer
+            value={draft}
+            onChange={setDraft}
+            onSubmit={handleSubmit}
+            disabled={status === 'loading'}
           />
-        )}
-
-        <p className="ai-preview-notice">{AI_ASSISTANT_STATUS.message}</p>
-
-        <Composer
-          value={draft}
-          onChange={setDraft}
-          onSubmit={handleSubmit}
-          disabled={status === 'loading'}
-        />
+        </div>
       </section>
+
+      <ConversationList
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        isLoading={isLoadingConversations}
+        isActionLoading={isActionLoading}
+        error={conversationError}
+        onSelectConversation={handleSelectConversation}
+        onNewConversation={() => void handleNewConversation()}
+        onRenameConversation={handleRenameConversation}
+        onDeleteConversation={handleDeleteConversation}
+        onDismissError={() => setConversationError(null)}
+      />
     </div>
   )
 }

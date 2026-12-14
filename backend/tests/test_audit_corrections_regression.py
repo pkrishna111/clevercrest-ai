@@ -72,6 +72,10 @@ class AuditCorrectionsRegressionTests(OrganizationApiTestCase):
         """Clean all document, chunk, job, review, version, and collection rows before memberships."""
         db = TestSessionLocal()
         try:
+            db.execute(text("DELETE FROM notifications"))
+            db.execute(text("DELETE FROM audit_logs"))
+            db.execute(text("DELETE FROM access_requests"))
+            db.execute(text("DELETE FROM collection_department_shares"))
             db.execute(text("DELETE FROM chunk_embeddings"))
             db.execute(text("DELETE FROM document_chunks"))
             db.execute(text("DELETE FROM processing_jobs"))

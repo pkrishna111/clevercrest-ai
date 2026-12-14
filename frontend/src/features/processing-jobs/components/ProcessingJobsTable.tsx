@@ -1,12 +1,12 @@
-import { Fragment, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ChevronDown,
-  ChevronUp,
+  FileText,
   Clock,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react'
-import { StatusChip } from '../../../components/ui/StatusChip'
+import { StatusChip, Badge, Button, DataTable, type ColumnDef } from '../../../components/ui'
 import { routePaths } from '../../../app/router/routes'
 import {
   processingStageLabel,
@@ -14,17 +14,17 @@ import {
   type ProcessingJobStatus,
   type ProcessingStageId,
 } from '../processingJobsApi'
-import { ProcessingTimeline } from './ProcessingTimeline'
 
 export interface ProcessingJobsTableProps {
   jobs: readonly ProcessingJob[]
-  onRetry?: (jobId: string) => Promise<void> | void
+  isLoading?: boolean
+  emptyState?: ReactNode
+  onSelectJob: (job: ProcessingJob) => void
+  onRetry?: (job: ProcessingJob) => void
   retryingJobId?: string | null
 }
 
-type StatusChipVariant = 'pending' | 'processing' | 'approved' | 'failed'
-
-const JOB_STATUS_CHIP: Record<ProcessingJobStatus, { variant: StatusChipVariant; label: string }> = {
+const JOB_STATUS_CHIP: Record<ProcessingJobStatus, { variant: string; label: string }> = {
   pending: { variant: 'pending', label: 'Queued' },
   retry: { variant: 'pending', label: 'Retry Queued' },
   processing: { variant: 'processing', label: 'Processing' },
@@ -67,232 +67,239 @@ function getStageProgress(job: ProcessingJob): { stageNumber: number; totalStage
   const idx = STAGE_ORDER.indexOf(current)
   const totalStages = 6
 
-  // 1. Completed jobs: only stage 6 is Knowledge Ready
   if (job.status === 'completed') {
     if (current === 'ready') {
       return { stageNumber: 6, totalStages, label: 'Knowledge Ready' }
     }
-    // Completed at an earlier stage (e.g., legacy job before embedding/indexing existed)
     const stageNumber = idx >= 0 ? idx + 1 : 1
     const baseLabel = processingStageLabel(current as ProcessingStageId) || current
     return { stageNumber, totalStages, label: `${baseLabel} (Legacy)` }
   }
 
-  // 2. Failed jobs: show where failure actually occurred
   if (job.status === 'failed') {
     const stageNumber = idx >= 0 ? idx + 1 : 1
     const baseLabel = job.activeStage?.label || processingStageLabel(current as ProcessingStageId) || current
     return { stageNumber, totalStages, label: `${baseLabel} (Failed)` }
   }
 
-  // 3. Pending / retry queue states
-  if (job.status === 'pending') {
-    return { stageNumber: 1, totalStages, label: 'Queued' }
-  }
-  if (job.status === 'retry') {
-    return { stageNumber: 1, totalStages, label: 'Retry Queued' }
+  if (job.status === 'pending' || job.status === 'retry') {
+    return { stageNumber: 1, totalStages, label: job.status === 'retry' ? 'Retry Queued' : 'Queued' }
   }
 
-  // 4. In-progress states (processing, ocr, chunking, embedding)
   const stageNumber = idx >= 0 ? idx + 1 : 1
   const label = job.activeStage?.label || processingStageLabel(current as ProcessingStageId) || current
   return { stageNumber, totalStages, label }
 }
 
-const COLUMN_COUNT = 6
-
 export function ProcessingJobsTable({
   jobs,
+  isLoading = false,
+  emptyState,
+  onSelectJob,
   onRetry,
   retryingJobId,
 }: ProcessingJobsTableProps) {
-  const [expandedJobIds, setExpandedJobIds] = useState<Set<string>>(new Set())
-
-  const toggleExpand = (jobId: string) => {
-    setExpandedJobIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(jobId)) {
-        next.delete(jobId)
-      } else {
-        next.add(jobId)
-      }
-      return next
-    })
-  }
+  const columns: ColumnDef<ProcessingJob>[] = [
+    {
+      key: 'document',
+      header: 'Document',
+      cell: (row) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '2rem',
+              height: '2rem',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--color-surface-secondary)',
+              color: 'var(--color-brand)',
+              flexShrink: 0,
+            }}
+            aria-hidden="true"
+          >
+            <FileText size={16} />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <Link
+              to={`${routePaths.documents}/${row.documentId}`}
+              style={{
+                fontWeight: 600,
+                color: 'var(--color-ink)',
+                textDecoration: 'none',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                maxWidth: '18rem',
+              }}
+              className="cc-doc-link"
+              title={row.documentName}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {row.documentName}
+            </Link>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', marginTop: '2px' }}>
+              <Badge tone="neutral" size="sm" variant="subtle">
+                {row.fileType}
+              </Badge>
+              <Badge tone="brand" size="sm" variant="outline">
+                {row.version}
+              </Badge>
+              {row.retryCount > 0 && (
+                <Badge tone="warning" size="sm" variant="subtle">
+                  Attempt {row.retryCount + 1}
+                </Badge>
+              )}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'collection',
+      header: 'Collection',
+      cell: (row) => (
+        row.collectionId ? (
+          <Link
+            to={`${routePaths.collections}/${row.collectionId}`}
+            style={{
+              color: 'var(--color-brand-strong)',
+              textDecoration: 'none',
+              fontWeight: 500,
+            }}
+            className="cc-doc-link"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {row.collectionName}
+          </Link>
+        ) : (
+          <span style={{ color: 'var(--color-muted)' }}>{row.collectionName}</span>
+        )
+      ),
+    },
+    {
+      key: 'stage',
+      header: 'Stage & Progress',
+      cell: (row) => {
+        const { stageNumber, totalStages, label } = getStageProgress(row)
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+            <span style={{ fontSize: 'var(--font-size-metadata)', fontWeight: 600, color: 'var(--color-ink)' }}>
+              Stage {stageNumber}/{totalStages} · {label}
+            </span>
+            <div
+              style={{
+                height: '4px',
+                width: '6rem',
+                borderRadius: '999px',
+                background: 'var(--color-border)',
+                overflow: 'hidden',
+              }}
+              role="progressbar"
+              aria-valuenow={stageNumber}
+              aria-valuemin={1}
+              aria-valuemax={totalStages}
+              aria-label={`Progress: stage ${stageNumber} of ${totalStages}`}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${(stageNumber / totalStages) * 100}%`,
+                  background:
+                    row.status === 'failed'
+                      ? 'var(--color-critical)'
+                      : row.status === 'completed'
+                        ? 'var(--color-success)'
+                        : 'var(--color-brand)',
+                  borderRadius: '999px',
+                }}
+              />
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'status',
+      header: 'Processing Status',
+      cell: (row) => {
+        const chip = JOB_STATUS_CHIP[row.status] || { variant: 'pending', label: row.status }
+        return <StatusChip status={chip.variant} label={chip.label} />
+      },
+    },
+    {
+      key: 'updated',
+      header: 'Updated',
+      cell: (row) => {
+        const duration = calculateDuration(row.startedAt, row.completedAt)
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.125rem' }}>
+            <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+              {formatDateTime(row.updatedAt)}
+            </span>
+            {duration && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  color: 'var(--color-muted)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                }}
+              >
+                <Clock size={11} /> {duration}
+              </span>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'actions',
+      header: 'Action',
+      align: 'right',
+      cell: (row) => (
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          {row.canRetry && onRetry && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation()
+                onRetry(row)
+              }}
+              disabled={retryingJobId === row.id}
+              iconLeft={<RotateCcw size={13} />}
+            >
+              {retryingJobId === row.id ? 'Retrying…' : 'Retry'}
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              onSelectJob(row)
+            }}
+            iconLeft={<SlidersHorizontal size={13} />}
+          >
+            Inspect
+          </Button>
+        </div>
+      ),
+    },
+  ]
 
   return (
-    <table className="processing-jobs-table" aria-label="Document processing jobs">
-      <thead>
-        <tr>
-          <th scope="col">Document</th>
-          <th scope="col">Collection</th>
-          <th scope="col">Stage & Progress</th>
-          <th scope="col">Status</th>
-          <th scope="col">Updated</th>
-          <th scope="col" style={{ textAlign: 'right' }}>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {jobs.map((job) => {
-          const chip = JOB_STATUS_CHIP[job.status] || { variant: 'pending', label: job.status }
-          const isExpanded = expandedJobIds.has(job.id)
-          const { stageNumber, totalStages, label: stageLabel } = getStageProgress(job)
-          const duration = calculateDuration(job.startedAt, job.completedAt)
-
-          return (
-            <Fragment key={job.id}>
-              <tr className={isExpanded ? 'processing-row-expanded' : ''}>
-                {/* Document Column */}
-                <td className="processing-jobs-cell-document" data-label="Document">
-                  <Link
-                    to={`${routePaths.documents}/${job.documentId}`}
-                    className="processing-jobs-document-name"
-                  >
-                    {job.documentName}
-                  </Link>
-                  <span className="processing-jobs-document-meta">
-                    {`${job.fileType} · ${job.version}`}
-                    {job.retryCount > 0 && (
-                      <span className="processing-job-retry-badge">
-                        {`Attempt ${job.retryCount + 1}`}
-                      </span>
-                    )}
-                  </span>
-                </td>
-
-                {/* Collection Column */}
-                <td data-label="Collection">
-                  {job.collectionId ? (
-                    <Link
-                      to={`${routePaths.collections}/${job.collectionId}`}
-                      className="documents-collection-link"
-                    >
-                      {job.collectionName}
-                    </Link>
-                  ) : (
-                    <span style={{ color: 'var(--color-muted)' }}>{job.collectionName}</span>
-                  )}
-                </td>
-
-                {/* Stage & Compact Progress Column */}
-                <td data-label="Stage & Progress">
-                  <div className="processing-stage-cell">
-                    <span className="processing-stage-pill" data-stage={stageNumber}>
-                      {`Stage ${stageNumber}/${totalStages} · ${stageLabel}`}
-                    </span>
-                    <button
-                      type="button"
-                      className="processing-expand-btn"
-                      onClick={() => toggleExpand(job.id)}
-                      aria-expanded={isExpanded}
-                      aria-label={`${isExpanded ? 'Hide' : 'View'} lifecycle stages for ${job.documentName}`}
-                    >
-                      <span>{isExpanded ? 'Hide lifecycle' : 'View lifecycle'}</span>
-                      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    </button>
-                  </div>
-                </td>
-
-                {/* Status Column */}
-                <td data-label="Status">
-                  <StatusChip status={chip.variant} label={chip.label} />
-                </td>
-
-                {/* Updated & Duration Column */}
-                <td data-label="Updated">
-                  <div className="processing-time-cell">
-                    <span>{formatDateTime(job.updatedAt)}</span>
-                    {duration && (
-                      <span className="processing-duration-tag">
-                        <Clock size={11} /> {duration}
-                      </span>
-                    )}
-                  </div>
-                </td>
-
-                {/* Permission-Gated Actions Column */}
-                <td data-label="Actions" style={{ textAlign: 'right' }}>
-                  <div className="processing-actions-cell">
-                    {/* Retry: only shown if job.canRetry is true */}
-                    {job.canRetry && onRetry ? (
-                      <button
-                        type="button"
-                        className="upload-button-secondary processing-action-btn"
-                        onClick={() => onRetry(job.id)}
-                        disabled={retryingJobId === job.id}
-                        title="Retry failed processing job"
-                      >
-                        <RotateCcw size={13} />
-                        <span>{retryingJobId === job.id ? 'Retrying…' : 'Retry'}</span>
-                      </button>
-                    ) : (
-                      <span style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-metadata)' }}>
-                        —
-                      </span>
-                    )}
-                  </div>
-                </td>
-              </tr>
-
-              {/* Expandable Lifecycle Inspection Row */}
-              {isExpanded && (
-                <tr className="processing-jobs-timeline-row">
-                  <td className="processing-jobs-timeline-cell" colSpan={COLUMN_COUNT}>
-                    <div className="processing-expanded-card">
-                      <div className="processing-expanded-meta-bar">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                          <span className="eyebrow" style={{ margin: 0 }}>Lifecycle Execution Audit</span>
-                          {job.startedAt && (
-                            <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
-                              Started {formatDateTime(job.startedAt)}
-                            </span>
-                          )}
-                          {job.completedAt && (
-                            <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
-                              · Completed {formatDateTime(job.completedAt)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <ProcessingTimeline stages={job.stages} />
-
-                      {job.errorMessage && (
-                        <div className="processing-jobs-error">
-                          <p style={{ margin: 0, fontWeight: 600, color: 'var(--color-critical)' }}>
-                            Execution Diagnostic
-                          </p>
-                          <p style={{ margin: 'var(--space-1) 0 0' }}>{job.errorMessage}</p>
-                          {job.canRetry && onRetry && (
-                            <div style={{ marginTop: 'var(--space-3)' }}>
-                              <button
-                                type="button"
-                                className="upload-button-secondary"
-                                onClick={() => onRetry(job.id)}
-                                disabled={retryingJobId === job.id}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '0.35rem',
-                                  fontSize: 'var(--font-size-metadata)',
-                                  padding: 'var(--space-1) var(--space-3)',
-                                }}
-                              >
-                                <RotateCcw size={13} />
-                                <span>{retryingJobId === job.id ? 'Retrying…' : 'Retry processing'}</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          )
-        })}
-      </tbody>
-    </table>
+    <DataTable<ProcessingJob>
+      columns={columns}
+      data={jobs as ProcessingJob[]}
+      keyExtractor={(item) => item.id}
+      isLoading={isLoading}
+      emptyState={emptyState}
+      onRowClick={(item) => onSelectJob(item)}
+      ariaLabel="Document intelligence processing jobs"
+    />
   )
 }

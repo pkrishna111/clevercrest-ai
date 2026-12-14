@@ -59,6 +59,7 @@ def list_approval_queue(
     organization_id: UUID,
     status_filter: str | None = Query(default=None, alias="status"),
     collection_id: UUID | None = Query(default=None),
+    search: str | None = Query(default=None),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
     current_membership: OrganizationMembership = Depends(
@@ -75,6 +76,7 @@ def list_approval_queue(
         organization_id=current_membership.organization_id,
         status_filter=status_filter,
         collection_id=collection_id,
+        search=search,
         skip=skip,
         limit=limit,
     )

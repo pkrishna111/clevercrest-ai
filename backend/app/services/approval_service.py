@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.collection import Collection
 from app.models.document import Document, DocumentStatus, DocumentVersion
@@ -368,6 +368,25 @@ def submit_document_for_review(
     )
     db.add(event)
 
+    try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, user_id, fallback_name="User")
+        sub_action = "document.review_resubmitted" if existing_review else "document.review_submitted"
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action=sub_action,
+            resource_type="document",
+            resource_id=str(doc.id),
+            resource_name=doc.name,
+            details=f"Submitted document '{doc.name}' (v{version.version_number}) for review.",
+            outcome="submitted",
+        )
+    except Exception:
+        pass
+
     db.commit()
 
     # Re-query with eager relationships
@@ -392,6 +411,7 @@ def get_approval_queue(
     organization_id: uuid.UUID,
     status_filter: str | None = None,
     collection_id: uuid.UUID | None = None,
+    search: str | None = None,
     skip: int = 0,
     limit: int = 100,
 ) -> ApprovalQueueListResponse:
@@ -406,15 +426,22 @@ def get_approval_queue(
             joinedload(DocumentReview.version).joinedload(DocumentVersion.uploader),
             joinedload(DocumentReview.requester),
             joinedload(DocumentReview.reviewer),
-            joinedload(DocumentReview.events).joinedload(DocumentReviewEvent.actor),
+            selectinload(DocumentReview.events).joinedload(DocumentReviewEvent.actor),
         )
         .filter(DocumentReview.organization_id == organization_id)
     )
 
+    # Join Document once for filtering (archived exclusion, collection, and search)
+    query = query.join(Document, DocumentReview.document_id == Document.id).filter(
+        Document.status != DocumentStatus.ARCHIVED
+    )
+
     if collection_id:
-        query = query.join(Document, DocumentReview.document_id == Document.id).filter(
-            Document.collection_id == collection_id
-        )
+        query = query.filter(Document.collection_id == collection_id)
+
+    if search:
+        search_pattern = f"%{search.strip()}%"
+        query = query.filter(Document.name.ilike(search_pattern))
 
     if status_filter:
         clean_filter = status_filter.lower().strip()
@@ -446,11 +473,6 @@ def get_approval_queue(
                 ReviewStatus.UNDER_REVIEW.value,
             ])
         )
-
-    # Exclude archived documents from active queue
-    query = query.join(Document, DocumentReview.document_id == Document.id).filter(
-        Document.status != DocumentStatus.ARCHIVED
-    )
 
     total = query.count()
     reviews = query.order_by(desc(DocumentReview.submitted_at)).offset(skip).limit(limit).all()
@@ -777,19 +799,77 @@ def decide_review(
         else:
             proc_job = existing_job
 
+    # Audit log and persistent notification
+    try:
+        from app.services.audit_service import record_audit_event
+        from app.services.notification_service import create_notification
+        reviewer = db.get(User, user_id)
+        actor_name = f"{reviewer.first_name} {reviewer.last_name or ''}".strip() if reviewer else "Reviewer"
+        doc_name = doc.name if doc else "Document"
+
+        if clean_action == "approve":
+            from app.services.audit_service import resolve_actor
+            actor_id, resolved_actor_name = resolve_actor(db, user_id, fallback_name="Reviewer")
+            record_audit_event(
+                db=db,
+                organization_id=organization_id,
+                actor_user_id=actor_id,
+                actor_name=resolved_actor_name,
+                action="document.approved",
+                resource_type="document",
+                resource_id=str(doc.id) if doc else None,
+                resource_name=doc_name,
+                details=f"Approved and published document '{doc_name}'.",
+                outcome="approved",
+            )
+            create_notification(
+                db=db,
+                organization_id=organization_id,
+                user_id=review.requester_id,
+                type="approval",
+                tone="positive",
+                title="Document Approved",
+                message=f"Document '{doc_name}' was approved and published as organizational knowledge.",
+            )
+        elif clean_action == "reject":
+            from app.services.audit_service import resolve_actor
+            actor_id, resolved_actor_name = resolve_actor(db, user_id, fallback_name="Reviewer")
+            record_audit_event(
+                db=db,
+                organization_id=organization_id,
+                actor_user_id=actor_id,
+                actor_name=resolved_actor_name,
+                action="document.rejected",
+                resource_type="document",
+                resource_id=str(doc.id) if doc else None,
+                resource_name=doc_name,
+                details=f"Rejected document '{doc_name}'." + (f" Reason: {trimmed_comment}" if trimmed_comment else ""),
+                outcome="rejected",
+            )
+            create_notification(
+                db=db,
+                organization_id=organization_id,
+                user_id=review.requester_id,
+                type="approval",
+                tone="negative",
+                title="Document Rejected",
+                message=f"Document '{doc_name}' was rejected." + (f" Reason: {trimmed_comment}" if trimmed_comment else ""),
+            )
+    except Exception as notif_err:
+        logger.error("Failed to emit audit/notification on decision: %s", notif_err)
+
     db.commit()
 
-    # Execute processing pipeline automatically after publication transaction commits
+    # Dispatch processing pipeline to background worker after approval transaction commits
     if clean_action == "approve" and proc_job is not None:
         try:
             from app.services import processing_service
-            processing_service.execute_processing_pipeline(
-                db=db,
+            processing_service.dispatch_processing_job(
                 organization_id=organization_id,
                 job_id=proc_job.id,
             )
         except Exception as proc_err:
-            logger.error("Automatic post-publication processing execution failed: %s", proc_err)
+            logger.error("Automatic post-publication processing dispatch failed: %s", proc_err)
 
     return get_document_review_detail(db, organization_id, document_id, version_id=review.version_id)
 
@@ -981,12 +1061,11 @@ def publish_document_version(
     if proc_job is not None:
         try:
             from app.services import processing_service
-            processing_service.execute_processing_pipeline(
-                db=db,
+            processing_service.dispatch_processing_job(
                 organization_id=organization_id,
                 job_id=proc_job.id,
             )
         except Exception as proc_err:
-            logger.error("Post-publish processing execution failed: %s", proc_err)
+            logger.error("Post-publish processing dispatch failed: %s", proc_err)
 
     return get_document_review_detail(db, organization_id, document_id, version_id=review.version_id)

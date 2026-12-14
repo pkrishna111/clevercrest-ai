@@ -43,7 +43,10 @@ from sqlalchemy.orm import Session
 from app.core.permission_catalogue import SYSTEM_ROLE_NAMES
 from app.models.organization import Organization
 from app.models.organization_invitation import OrganizationInvitation
-from app.models.organization_membership import OrganizationMembership
+from app.models.organization_membership import (
+    OrganizationMembership,
+    OrganizationMembershipStatus,
+)
 from app.models.organization_role import OrganizationRole
 from app.models.permission import Permission
 from app.models.role_permission import RolePermission
@@ -294,16 +297,21 @@ def update_organization_role(
     description: str | None = None,
     permission_ids: list[uuid.UUID] | None = None,
 ) -> OrganizationRole:
-    """Partially update a custom role, atomically.
+    """Partially update a role, atomically.
 
-    Only fields present in `fields_set` are applied. `id`, `organization_id` and
-    `is_system` are never updatable: they are not parameters here, and a system
-    role is refused outright so seeded permissions cannot be edited by accident.
+    Predefined non-owner roles (admin, member, viewer) may update their
+    description and permissions, but cannot be renamed. The owner role cannot
+    be modified. System roles cannot be deleted.
     """
     if role.is_system:
-        raise SystemRoleModificationError(
-            "System roles cannot be modified. Create a custom role instead."
-        )
+        if role.name == "owner":
+            raise SystemRoleModificationError(
+                "The owner role cannot be modified."
+            )
+        if "name" in fields_set and name is not None and name != role.name:
+            raise SystemRoleModificationError(
+                "System roles cannot be renamed."
+            )
 
     if not fields_set:
         raise RbacError("At least one field must be provided for update.")
@@ -312,7 +320,7 @@ def update_organization_role(
     if permission_ids is not None:
         permissions = resolve_permissions(db, permission_ids)
 
-    if "name" in fields_set and name is not None:
+    if not role.is_system and "name" in fields_set and name is not None:
         _reject_reserved_name(name)
         _ensure_name_available(
             db,
@@ -322,7 +330,7 @@ def update_organization_role(
         )
 
     try:
-        if "name" in fields_set and name is not None:
+        if not role.is_system and "name" in fields_set and name is not None:
             role.name = name
 
         if "description" in fields_set:
@@ -351,11 +359,9 @@ def add_permissions_to_role(
     role: OrganizationRole,
     permission_ids: list[uuid.UUID],
 ) -> OrganizationRole:
-    """Add permissions to a custom role without removing existing ones."""
-    if role.is_system:
-        raise SystemRoleModificationError(
-            "System roles cannot be modified. Create a custom role instead."
-        )
+    """Add permissions to a role without removing existing ones."""
+    if role.is_system and role.name == "owner":
+        raise SystemRoleModificationError("The owner role cannot be modified.")
 
     new_permissions = resolve_permissions(db, permission_ids)
 
@@ -388,11 +394,9 @@ def remove_permissions_from_role(
     role: OrganizationRole,
     permission_ids: list[uuid.UUID],
 ) -> OrganizationRole:
-    """Remove specific permissions from a custom role."""
-    if role.is_system:
-        raise SystemRoleModificationError(
-            "System roles cannot be modified. Create a custom role instead."
-        )
+    """Remove specific permissions from a role."""
+    if role.is_system and role.name == "owner":
+        raise SystemRoleModificationError("The owner role cannot be modified.")
 
     if not permission_ids:
         raise RbacError("At least one permission must be provided for removal.")
@@ -420,12 +424,15 @@ def count_role_memberships(
     db: Session,
     role: OrganizationRole,
 ) -> int:
-    """How many memberships currently point at this role."""
+    """How many active or suspended memberships currently point at this role."""
     return int(
         db.scalar(
             select(func.count())
             .select_from(OrganizationMembership)
-            .where(OrganizationMembership.organization_role_id == role.id)
+            .where(
+                OrganizationMembership.organization_role_id == role.id,
+                OrganizationMembership.status != OrganizationMembershipStatus.REMOVED,
+            )
         )
         or 0
     )

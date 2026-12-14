@@ -13,7 +13,7 @@
 .search-field{display:grid;gap:var(--space-2);min-width:0}
 .search-label{color:var(--color-ink);font-size:var(--font-size-body);font-weight:600}
 .search-hint{color:var(--color-muted);font-size:var(--font-size-metadata);line-height:1.5}
-.search-input,.search-select{width:100%;min-height:2.875rem;padding:0 var(--space-3);border:1px solid var(--color-border);border-radius:.5625rem;color:var(--color-text);background:var(--color-surface);font-family:inherit;font-size:var(--font-size-body)}
+.search-input,.search-select{width:100%;min-height:2.875rem;padding:0 var(--space-3);border:1px solid var(--color-border-strong);border-radius:.5625rem;color:var(--color-text);background:var(--color-surface-secondary);font-family:inherit;font-size:var(--font-size-body)}.search-select option{background-color:var(--color-surface-elevated);color:var(--color-text)}
 .search-input:hover,.search-select:hover{border-color:var(--color-sage)}
 .search-input:focus,.search-select:focus{border-color:var(--color-brand);outline:2px solid color-mix(in srgb,var(--color-focus) 28%,transparent);outline-offset:1px}
 .search-input::placeholder{color:var(--color-muted);opacity:1}

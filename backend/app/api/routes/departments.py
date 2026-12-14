@@ -58,6 +58,7 @@ def _to_department_response(department: Department) -> DepartmentResponse:
         status=department.status.value,
         created_at=department.created_at,
         updated_at=department.updated_at,
+        member_count=getattr(department, "member_count", 0),
     )
 
 
@@ -87,11 +88,23 @@ def _to_member_response(record: department_service.DepartmentMemberRecord) -> De
         membership_status=record.membership_status,
         joined_at=record.joined_at,
         is_email_verified=record.is_email_verified,
+        is_primary=record.is_primary,
     )
 
 
 def _raise_for_department_error(exc: Exception) -> None:
     """Translate a service error into its HTTP response."""
+    if isinstance(exc, department_service.LeavePrimaryDepartmentForbiddenError):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    if isinstance(exc, department_service.DepartmentAccessForbiddenError):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     if isinstance(exc, DepartmentNotFoundError):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -136,19 +149,19 @@ def _raise_for_department_error(exc: Exception) -> None:
     response_model=DepartmentListResponse,
 )
 def list_departments(
+    assigned_only: bool = False,
     current_membership: OrganizationMembership = Depends(
         require_permission("departments.view")
     ),
     db: Session = Depends(get_db),
 ) -> DepartmentListResponse:
-    """List every department in this organization.
-
-    Inactive departments are included. The list is ordered by name.
-    """
+    """List departments in this organization with member counts."""
     try:
         departments = department_service.list_departments(
             db,
             current_membership.organization_id,
+            actor_membership=current_membership,
+            assigned_membership_id=current_membership.id if assigned_only else None,
         )
     except department_service.DepartmentError as exc:
         _raise_for_department_error(exc)
@@ -209,6 +222,7 @@ def create_department(
             organization_id=current_membership.organization_id,
             name=payload.name,
             description=payload.description,
+            current_user_id=current_membership.user_id,
         )
     except department_service.DepartmentError as exc:
         _raise_for_department_error(exc)
@@ -261,6 +275,7 @@ def update_department(
             db,
             department=department,
             fields_set=payload.model_fields_set,
+            current_user_id=current_membership.user_id,
             name=payload.name,
             description=payload.description,
         )
@@ -311,6 +326,7 @@ def update_department_status(
             db,
             department=department,
             requested_status=requested_status,
+            current_user_id=current_membership.user_id,
         )
     except department_service.DepartmentError as exc:
         _raise_for_department_error(exc)
@@ -346,6 +362,7 @@ def list_department_members(
             db,
             current_membership.organization_id,
             department_id,
+            actor_membership=current_membership,
         )
     except department_service.DepartmentError as exc:
         _raise_for_department_error(exc)
@@ -381,6 +398,7 @@ def add_department_member(
             organization_id=current_membership.organization_id,
             department_id=department_id,
             organization_membership_id=payload.organization_membership_id,
+            current_user_id=current_membership.user_id,
         )
         department = department_service.get_department(
             db,
@@ -397,6 +415,61 @@ def add_department_member(
         message="Member added to department.",
         department=_to_department_detail_response(department, member_count),
     )
+
+
+@router.post(
+    "/{organization_id}/departments/{department_id}/leave",
+    response_model=DepartmentMutationResponse,
+)
+def leave_department(
+    department_id: UUID,
+    current_membership: OrganizationMembership = Depends(
+        require_permission("departments.view")
+    ),
+    db: Session = Depends(get_db),
+) -> DepartmentMutationResponse:
+    """Allow an active member to leave their secondary department."""
+    try:
+        department = department_service.leave_department(
+            db,
+            organization_id=current_membership.organization_id,
+            department_id=department_id,
+            actor_membership=current_membership,
+        )
+    except department_service.DepartmentError as exc:
+        _raise_for_department_error(exc)
+        raise
+
+    member_count = department_service.get_department_member_count(db, department.id)
+
+    return DepartmentMutationResponse(
+        message=f"You have left department '{department.name}'.",
+        department=_to_department_detail_response(department, member_count),
+    )
+
+
+@router.delete(
+    "/{organization_id}/departments/{department_id}/members/me",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def leave_department_me(
+    department_id: UUID,
+    current_membership: OrganizationMembership = Depends(
+        require_permission("departments.view")
+    ),
+    db: Session = Depends(get_db),
+) -> None:
+    """Allow an active member to leave their secondary department via DELETE /members/me."""
+    try:
+        department_service.leave_department(
+            db,
+            organization_id=current_membership.organization_id,
+            department_id=department_id,
+            actor_membership=current_membership,
+        )
+    except department_service.DepartmentError as exc:
+        _raise_for_department_error(exc)
+        raise
 
 
 @router.delete(
@@ -421,6 +494,7 @@ def remove_department_member(
             organization_id=current_membership.organization_id,
             department_id=department_id,
             membership_id=membership_id,
+            current_user_id=current_membership.user_id,
         )
     except department_service.DepartmentError as exc:
         _raise_for_department_error(exc)
@@ -431,3 +505,41 @@ def remove_department_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Member not assigned to this department.",
         )
+
+
+@router.post(
+    "/{organization_id}/departments/{department_id}/members/{membership_id}/primary",
+    response_model=DepartmentMutationResponse,
+)
+def set_primary_department(
+    department_id: UUID,
+    membership_id: UUID,
+    current_membership: OrganizationMembership = Depends(
+        require_permission("departments.manage")
+    ),
+    db: Session = Depends(get_db),
+) -> DepartmentMutationResponse:
+    """Designate a department as primary for an assigned member."""
+    try:
+        department_service.set_primary_department(
+            db,
+            organization_id=current_membership.organization_id,
+            department_id=department_id,
+            organization_membership_id=membership_id,
+            current_user_id=current_membership.user_id,
+        )
+        department = department_service.get_department(
+            db,
+            current_membership.organization_id,
+            department_id,
+        )
+    except department_service.DepartmentError as exc:
+        _raise_for_department_error(exc)
+        raise
+
+    member_count = department_service.get_department_member_count(db, department.id)
+
+    return DepartmentMutationResponse(
+        message="Department set as primary.",
+        department=_to_department_detail_response(department, member_count),
+    )

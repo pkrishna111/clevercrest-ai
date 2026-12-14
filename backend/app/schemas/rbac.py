@@ -46,6 +46,8 @@ class RoleResponse(BaseModel):
     updated_at: datetime
     permission_count: int = 0
     permissions: list[PermissionResponse] = Field(default_factory=list)
+    member_count: int = 0
+    is_customized: bool = False
 
 
 class RoleDetailResponse(RoleResponse):

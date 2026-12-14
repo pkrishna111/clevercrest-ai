@@ -1,10 +1,17 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { routePaths } from '../../app/router/routes'
 import { AppShell } from '../../app/AppShell'
+import { ActiveOrgProvider } from '../../app/auth/ActiveOrgContext'
 import { ModulePlaceholder } from '../foundation/ModulePlaceholder'
 
 export function AuthenticatedLayout() {
-  return <AppShell><Outlet /></AppShell>
+  return (
+    <ActiveOrgProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </ActiveOrgProvider>
+  )
 }
 
 export function AuthenticatedRootRedirect() {

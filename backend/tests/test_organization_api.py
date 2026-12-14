@@ -262,7 +262,7 @@ class OrganizationApiTests(unittest.TestCase):
         persisted = self._get_persisted_organization(organization.id)
         self.assertEqual(persisted.name, "Updated Org")
 
-    def test_admin_can_update_organization_name(self) -> None:
+    def test_default_admin_cannot_update_organization_name_without_manage(self) -> None:
         user = self._create_user("admin@example.com")
         organization = self._create_organization("Original Admin Org")
         self._create_membership(
@@ -270,6 +270,32 @@ class OrganizationApiTests(unittest.TestCase):
             organization,
             role=OrganizationMembershipRole.ADMIN,
         )
+        self.db.commit()
+        self._authenticate(user)
+
+        response = self.client.patch(
+            f"/organizations/{organization.id}",
+            json={"name": "Updated Admin Org"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_with_organization_manage_can_update_name(self) -> None:
+        user = self._create_user("admin-with-manage@example.com")
+        organization = self._create_organization("Original Admin Org 2")
+        self._create_membership(
+            user,
+            organization,
+            role=OrganizationMembershipRole.ADMIN,
+        )
+        admin_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="admin",
+        ).one()
+        from app.models.permission import Permission
+        from app.models.role_permission import RolePermission
+        manage_perm = self.db.query(Permission).filter_by(name="organization.manage").one()
+        self.db.add(RolePermission(role_id=admin_role.id, permission_id=manage_perm.id))
         self.db.commit()
         self._authenticate(user)
 
@@ -306,7 +332,7 @@ class OrganizationApiTests(unittest.TestCase):
         persisted = self._get_persisted_organization(organization.id)
         self.assertEqual(persisted.description, "Updated description")
 
-    def test_admin_can_update_organization_logo_url(self) -> None:
+    def test_default_admin_cannot_update_organization_logo_url(self) -> None:
         user = self._create_user("admin-logo@example.com")
         organization = self._create_organization("Logo Org")
         self._create_membership(
@@ -322,11 +348,7 @@ class OrganizationApiTests(unittest.TestCase):
             json={"logo_url": "updated-logo.png"},
         )
 
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["logo_url"], "updated-logo.png")
-        persisted = self._get_persisted_organization(organization.id)
-        self.assertEqual(persisted.logo_url, "updated-logo.png")
+        self.assertEqual(response.status_code, 403)
 
     def test_partial_patch_preserves_omitted_fields(self) -> None:
         user = self._create_user("partial@example.com")
@@ -1224,7 +1246,7 @@ class OrganizationApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    def test_admin_can_update_settings(self) -> None:
+    def test_default_admin_cannot_update_settings_without_manage(self) -> None:
         user = self._create_user("admin-settings-patch@example.com")
         organization = self._create_organization("Admin Settings Patch Org")
         self._create_membership(
@@ -1232,6 +1254,32 @@ class OrganizationApiTests(unittest.TestCase):
             organization,
             role=OrganizationMembershipRole.ADMIN,
         )
+        self.db.commit()
+        self._authenticate(user)
+
+        response = self.client.patch(
+            f"/organizations/{organization.id}/settings",
+            json={"settings": {"timezone": "Europe/London"}},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_with_organization_manage_can_update_settings(self) -> None:
+        user = self._create_user("admin-settings-with-manage@example.com")
+        organization = self._create_organization("Admin Settings Patch Org 2")
+        self._create_membership(
+            user,
+            organization,
+            role=OrganizationMembershipRole.ADMIN,
+        )
+        admin_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="admin",
+        ).one()
+        from app.models.permission import Permission
+        from app.models.role_permission import RolePermission
+        manage_perm = self.db.query(Permission).filter_by(name="organization.manage").one()
+        self.db.add(RolePermission(role_id=admin_role.id, permission_id=manage_perm.id))
         self.db.commit()
         self._authenticate(user)
 

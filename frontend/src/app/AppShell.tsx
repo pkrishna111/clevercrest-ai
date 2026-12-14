@@ -2,8 +2,15 @@ import { useCallback, useEffect, useState, type PropsWithChildren, type ReactEle
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { authenticatedNavigation, routePaths } from './router/routes'
 import { useAuth } from './auth/useAuth'
+import { useActiveOrg } from './auth/ActiveOrgContext'
 import { CrestMark } from '../components/brand/CrestMark'
 import { ThemeToggle } from '../components/theme/ThemeToggle'
+import { Tooltip } from '../components/ui/Tooltip'
+import { Alert } from '../components/ui/Alert'
+import { Button } from '../components/ui/Button'
+import { OrgSwitcher } from './header/OrgSwitcher'
+import { UserProfileMenu } from './header/UserProfileMenu'
+import { NotificationBellPopover } from '../features/notifications/components/NotificationBellPopover'
 import {
   LayoutDashboard,
   Search,
@@ -21,10 +28,10 @@ import {
   Settings,
   Menu,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react'
 import {
-  getOrganizations,
-  resolveActiveOrganization,
   setActiveOrganizationId,
   type OrganizationMembershipSummary,
 } from '../features/roles-permissions/rolesPermissionsApi'
@@ -33,6 +40,8 @@ import {
   acceptInvitationById,
   type PendingUserInvitation,
 } from '../features/members/membersApi'
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'clevercrest-sidebar-collapsed'
 
 const navItemPermissions: Record<string, string[]> = {
   [routePaths.approvalQueue]: ['documents.review', 'documents.approve', 'documents.manage'],
@@ -43,10 +52,10 @@ const navItemPermissions: Record<string, string[]> = {
   [routePaths.departments]: ['departments.view', 'departments.manage'],
   [routePaths.collections]: ['collections.view', 'collections.manage'],
   [routePaths.documents]: ['documents.view', 'documents.manage', 'documents.upload'],
-  [routePaths.settings]: ['settings.view', 'settings.manage'],
+  [routePaths.settings]: ['settings.view', 'settings.manage', 'organization.view'],
   [routePaths.search]: ['documents.view', 'documents.manage'],
   [routePaths.aiAssistant]: ['documents.view', 'documents.manage'],
-  [routePaths.accessRequests]: ['members.manage', 'organization.manage'],
+  [routePaths.accessRequests]: ['collections.view', 'documents.view', 'collections.manage', 'organization.manage'],
 }
 
 function getNavIcon(path: string): ReactElement | null {
@@ -86,12 +95,8 @@ function getNavIcon(path: string): ReactElement | null {
 
 function isNavAllowed(path: string, activeOrg: OrganizationMembershipSummary | null): boolean {
   if (!activeOrg) return true
-  // Owners and Admins have full access
-  if (activeOrg.role_is_system && (activeOrg.role_name === 'owner' || activeOrg.role_name === 'admin')) {
-    return true
-  }
   const required = navItemPermissions[path]
-  if (!required) return true
+  if (!required || required.length === 0) return true
   const perms = activeOrg.permissions ?? []
   return required.some((p) => perms.includes(p))
 }
@@ -100,32 +105,47 @@ export function AppShell({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const { currentUser, logout: authLogout } = useAuth()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
-  const [organizations, setOrganizations] = useState<OrganizationMembershipSummary[]>([])
-  const [activeOrg, setActiveOrg] = useState<OrganizationMembershipSummary | null>(null)
+  const { activeOrg, organizations } = useActiveOrg()
   const [pendingInvitations, setPendingInvitations] = useState<PendingUserInvitation[]>([])
   const [acceptingInvId, setAcceptingInvId] = useState<string | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
+  // Persisted sidebar collapse state (default expanded)
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
+
+  const toggleSidebar = () => {
+    setIsCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next))
+      } catch {
+        // Ignore storage errors in restrictive environments
+      }
+      return next
+    })
+  }
+
   useEffect(() => {
     let cancelled = false
-    void (async () => {
-      const res = await getOrganizations()
-      if (cancelled) return
-      if (res.kind === 'success' && res.organizations.length > 0) {
-        setOrganizations(res.organizations)
-        setActiveOrg(resolveActiveOrganization(res.organizations) ?? null)
-      } else if (res.kind === 'success' && res.organizations.length === 0) {
+    if (organizations.length === 0) {
+      void (async () => {
         const pendingRes = await getMyPendingInvitations()
         if (cancelled) return
         if (pendingRes.kind === 'success') {
           setPendingInvitations(pendingRes.invitations)
         }
-      }
-    })()
+      })()
+    }
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [organizations])
 
   // Handle Escape key and body scroll lock for mobile drawer
   useEffect(() => {
@@ -169,9 +189,10 @@ export function AppShell({ children }: PropsWithChildren) {
     }
   }, [authLogout, isLoggingOut, navigate])
 
-  const buildNavElements = (onItemClick?: () => void) => {
+  const buildNavElements = (collapsed: boolean, onItemClick?: () => void) => {
     let lastGroup: string | null = null
     const elements: ReactElement[] = []
+
     for (const item of authenticatedNavigation) {
       if (!isNavAllowed(item.path, activeOrg)) {
         continue
@@ -184,38 +205,84 @@ export function AppShell({ children }: PropsWithChildren) {
         )
         lastGroup = item.eyebrow
       }
+
+      const navLink = (
+        <NavLink
+          to={item.path}
+          end={item.path !== routePaths.collections && item.path !== routePaths.documents}
+          className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}`}
+          onClick={onItemClick}
+          aria-label={collapsed ? item.label : undefined}
+        >
+          <span className="navigation-item-icon">{getNavIcon(item.path)}</span>
+          {!collapsed && <span className="navigation-item-label">{item.label}</span>}
+        </NavLink>
+      )
+
       elements.push(
         <li key={item.path}>
-          <NavLink
-            to={item.path}
-            end={item.path !== routePaths.collections && item.path !== routePaths.documents}
-            className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}`}
-            onClick={onItemClick}
-          >
-            {getNavIcon(item.path)}
-            <span>{item.label}</span>
-          </NavLink>
+          {collapsed ? (
+            <Tooltip content={item.label} position="right">
+              {navLink}
+            </Tooltip>
+          ) : (
+            navLink
+          )}
         </li>
       )
     }
     return elements
   }
 
-  const navItems = buildNavElements()
-  const mobileNavItems = buildNavElements(() => setMobileMenuOpen(false))
+  const desktopNavItems = buildNavElements(isCollapsed)
+  const mobileNavItems = buildNavElements(false, () => setMobileMenuOpen(false))
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isCollapsed ? 'is-collapsed' : ''}`}>
       {/* Desktop Navigation Rail */}
-      <aside className="navigation-rail" aria-label="CleverCrest navigation">
-        <Link className="brand" to={routePaths.app} aria-label="CleverCrest">
-          <CrestMark />
-          <span>CleverCrest</span>
-        </Link>
+      <aside
+        className={`navigation-rail ${isCollapsed ? 'is-collapsed' : ''}`}
+        aria-label="CleverCrest navigation"
+      >
+        <div className="navigation-rail-header">
+          <Link
+            className="brand"
+            to={routePaths.app}
+            aria-label="CleverCrest Home"
+          >
+            <CrestMark
+              size={isCollapsed ? 28 : 26}
+              variant={isCollapsed ? 'mark' : 'lockup'}
+            />
+          </Link>
+          {isCollapsed ? (
+            <Tooltip content="Expand sidebar" position="right">
+              <button
+                type="button"
+                className="navigation-collapse-toggle-btn"
+                onClick={toggleSidebar}
+                aria-label="Expand navigation sidebar"
+                title="Expand navigation sidebar"
+              >
+                <PanelLeftOpen size={16} />
+              </button>
+            </Tooltip>
+          ) : (
+            <button
+              type="button"
+              className="navigation-collapse-toggle-btn"
+              onClick={toggleSidebar}
+              aria-label="Collapse navigation sidebar to rail"
+              title="Collapse navigation sidebar"
+            >
+              <PanelLeftClose size={16} />
+            </button>
+          )}
+        </div>
+
         <nav className="navigation-list" aria-label="Product modules">
-          <ul>{navItems}</ul>
+          <ul>{desktopNavItems}</ul>
         </nav>
-        <p className="navigation-caption">Crested Intelligence</p>
       </aside>
 
       {/* Mobile Drawer Backdrop */}
@@ -240,8 +307,7 @@ export function AppShell({ children }: PropsWithChildren) {
             aria-label="CleverCrest"
             onClick={() => setMobileMenuOpen(false)}
           >
-            <CrestMark />
-            <span>CleverCrest</span>
+            <CrestMark size={26} variant="lockup" />
           </Link>
           <button
             type="button"
@@ -257,112 +323,71 @@ export function AppShell({ children }: PropsWithChildren) {
         </nav>
       </aside>
 
+      {/* Main Application Frame */}
       <div className="app-frame">
         <header className="app-header">
           <div className="app-header-left">
             <button
               type="button"
               className="mobile-menu-toggle"
-              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             >
               {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
-            <p className="eyebrow">
-              {activeOrg ? `${activeOrg.name} · ${activeOrg.role_name}` : 'Product foundation'}
-            </p>
-            {currentUser && (
-              <p className="app-header-user" aria-live="polite">
-                Signed in as <span>{[currentUser.first_name, currentUser.last_name].filter(Boolean).join(' ').trim() || currentUser.email}</span>
-              </p>
-            )}
-            {organizations.length > 1 && (
-              <div className="app-header-org-switch" style={{ marginTop: '0.25rem' }}>
-                <label htmlFor="active-org-select" className="members-sr-only">
-                  Switch organization
-                </label>
-                <select
-                  id="active-org-select"
-                  value={activeOrg?.id ?? ''}
-                  onChange={(e) => handleOrgChange(e.target.value)}
-                  style={{
-                    fontSize: '0.75rem',
-                    padding: '0.15rem 0.4rem',
-                    background: 'var(--color-surface, #1e1e24)',
-                    color: 'var(--color-foreground, #f0f0f0)',
-                    border: '1px solid var(--color-border, #333)',
-                    borderRadius: '4px',
-                  }}
-                >
-                  {organizations.map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name} ({org.role_name})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+
+            {/* Organization Identity / Switcher */}
+            <OrgSwitcher
+              activeOrg={activeOrg}
+              organizations={organizations}
+              onSwitchOrg={handleOrgChange}
+            />
           </div>
+
           <div className="app-header-actions">
+            {/* Header Notification Popover */}
+            <NotificationBellPopover organizationId={activeOrg?.id} />
+
+            {/* Theme Toggle */}
             <ThemeToggle />
-            <button
-              className="app-logout"
-              type="button"
-              onClick={handleLogout}
-              disabled={isLoggingOut}
-              aria-label="Sign out of CleverCrest"
-            >
-              {isLoggingOut ? 'Signing out…' : 'Sign out'}
-            </button>
+
+            {/* User Profile Dropdown */}
+            <UserProfileMenu
+              currentUser={currentUser}
+              activeOrg={activeOrg}
+              onLogout={handleLogout}
+              isLoggingOut={isLoggingOut}
+            />
           </div>
         </header>
 
+        {/* Modernized Pending Invitations Banner */}
         {pendingInvitations.length > 0 && (
-          <aside
-            className="app-pending-invitations-banner"
-            style={{
-              padding: '1rem 1.5rem',
-              background: 'var(--color-surface, #1e1e24)',
-              borderBottom: '1px solid var(--color-border, #333)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.75rem',
-            }}
-            aria-label="Pending invitations"
-          >
+          <aside className="cc-pending-invitations-banner" aria-label="Pending invitations">
             {pendingInvitations.map((inv) => (
-              <div
+              <Alert
                 key={inv.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '1rem',
-                  flexWrap: 'wrap',
-                }}
+                tone="info"
+                title={`Invitation to join ${inv.organization_name}`}
+                action={
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    isLoading={acceptingInvId === inv.id}
+                    onClick={() => void handleAcceptPending(inv.id)}
+                  >
+                    Accept invitation
+                  </Button>
+                }
               >
-                <div>
-                  <p style={{ margin: 0, fontWeight: 600, fontSize: '0.9rem' }}>
-                    You have an invitation to join <strong>{inv.organization_name}</strong> as <strong>{inv.role_name}</strong>.
-                  </p>
-                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-muted, #888)' }}>
-                    Invited by {inv.invited_by_email || 'an organization administrator'}.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="members-button-primary"
-                  onClick={() => void handleAcceptPending(inv.id)}
-                  disabled={acceptingInvId === inv.id}
-                  style={{ whiteSpace: 'nowrap', padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}
-                >
-                  {acceptingInvId === inv.id ? 'Accepting…' : 'Accept invitation'}
-                </button>
-              </div>
+                You have an invitation to join <strong>{inv.organization_name}</strong> as <strong>{inv.role_name}</strong>.
+                {inv.invited_by_email ? ` Invited by ${inv.invited_by_email}.` : ''}
+              </Alert>
             ))}
           </aside>
         )}
+
         <main className="main-content">{children}</main>
       </div>
     </div>

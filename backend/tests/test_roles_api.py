@@ -360,7 +360,7 @@ class RolesApiTests(unittest.TestCase):
         names = {role["name"] for role in response.json()["roles"]}
         self.assertEqual(names, set(SYSTEM_ROLE_NAMES))
 
-    def test_roles_view_allows_member_to_list_roles(self) -> None:
+    def test_roles_view_denies_member_without_roles_view(self) -> None:
         user = self._create_user("member-list@example.com")
         organization = self._create_organization("Member List Org")
         self._create_membership(user, organization, role_name="member")
@@ -369,7 +369,7 @@ class RolesApiTests(unittest.TestCase):
 
         response = self.client.get(f"/organizations/{organization.id}/roles")
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 403)
 
     def test_roles_view_denies_viewer(self) -> None:
         user = self._create_user("viewer-list@example.com")
@@ -451,10 +451,33 @@ class RolesApiTests(unittest.TestCase):
             {"documents.view", "documents.review"},
         )
 
-    def test_roles_manage_allows_admin_to_create_custom_role(self) -> None:
+    def test_default_admin_cannot_create_custom_role_without_roles_manage(self) -> None:
         user = self._create_user("admin-create@example.com")
         organization = self._create_organization("Admin Create Org")
         self._create_membership(user, organization, role_name="admin")
+        self.db.commit()
+        self._authenticate(user)
+
+        response = self.client.post(
+            f"/organizations/{organization.id}/roles",
+            json={"name": "Trainer"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_with_roles_manage_can_create_custom_role(self) -> None:
+        user = self._create_user("admin-manage@example.com")
+        organization = self._create_organization("Admin Manage Org")
+        self._create_membership(user, organization, role_name="admin")
+
+        admin_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="admin",
+        ).one()
+        from app.models.permission import Permission
+        from app.models.role_permission import RolePermission
+        manage_perm = self.db.query(Permission).filter_by(name="roles.manage").one()
+        self.db.add(RolePermission(role_id=admin_role.id, permission_id=manage_perm.id))
         self.db.commit()
         self._authenticate(user)
 
@@ -904,24 +927,88 @@ class RolesApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertIn("System roles", response.json()["detail"])
 
-    def test_role_update_protects_system_role_permissions(self) -> None:
-        user = self._create_user("owner-systemperm@example.com")
-        organization = self._create_organization("System Perm Org")
+    def test_role_update_protects_owner_role(self) -> None:
+        user = self._create_user("owner-ownerperm@example.com")
+        organization = self._create_organization("Owner Perm Org")
         self._create_membership(user, organization, role_name="owner")
         self.db.commit()
         self._authenticate(user)
 
-        system_role = self.db.query(OrganizationRole).filter_by(
+        owner_role = self.db.query(OrganizationRole).filter_by(
             organization_id=organization.id,
-            name="admin",
+            name="owner",
         ).one()
 
         response = self.client.patch(
-            f"/organizations/{organization.id}/roles/{system_role.id}",
+            f"/organizations/{organization.id}/roles/{owner_role.id}",
             json={"permissions": self._permission_ids("documents.view")},
         )
 
         self.assertEqual(response.status_code, 403)
+        self.assertIn("owner role cannot be modified", response.json()["detail"])
+
+    def test_admin_cannot_customize_predefined_system_roles(self) -> None:
+        owner = self._create_user("owner-admincust@example.com")
+        admin = self._create_user("admin-admincust@example.com")
+        organization = self._create_organization("Admin Cust Org")
+        self._create_membership(owner, organization, role_name="owner")
+        self._create_membership(admin, organization, role_name="admin")
+
+        # Grant roles.manage to admin for testing boundary
+        admin_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="admin",
+        ).one()
+        self.db.commit()
+
+        # Ensure admin has roles.manage
+        from app.models.permission import Permission
+        from app.models.role_permission import RolePermission
+        manage_perm = self.db.query(Permission).filter_by(name="roles.manage").one()
+        existing = self.db.query(RolePermission).filter_by(
+            role_id=admin_role.id, permission_id=manage_perm.id
+        ).first()
+        if not existing:
+            self.db.add(RolePermission(role_id=admin_role.id, permission_id=manage_perm.id))
+            self.db.commit()
+
+        self._authenticate(admin)
+
+        member_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="member",
+        ).one()
+
+        response = self.client.patch(
+            f"/organizations/{organization.id}/roles/{member_role.id}",
+            json={"permissions": self._permission_ids("documents.view")},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Only an organization owner can customize predefined roles", response.json()["detail"])
+
+    def test_owner_can_customize_predefined_role_permissions(self) -> None:
+        user = self._create_user("owner-customizesys@example.com")
+        organization = self._create_organization("Customize Sys Org")
+        self._create_membership(user, organization, role_name="owner")
+        self.db.commit()
+        self._authenticate(user)
+
+        member_role = self.db.query(OrganizationRole).filter_by(
+            organization_id=organization.id,
+            name="member",
+        ).one()
+
+        response = self.client.patch(
+            f"/organizations/{organization.id}/roles/{member_role.id}",
+            json={"permissions": self._permission_ids("documents.view", "documents.upload")},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["role"]["name"], "member")
+        self.assertTrue(data["role"]["is_customized"])
+        self.assertEqual(data["role"]["permission_count"], 2)
 
     def test_role_update_rejects_client_supplied_is_system(self) -> None:
         user = self._create_user("owner-updateissystem@example.com")

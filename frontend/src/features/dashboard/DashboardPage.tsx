@@ -1,154 +1,377 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import type { ActivityStatus, DashboardOverview } from '../../app/dashboard/dashboardApi'
-import { getDashboardOverview } from '../../app/dashboard/dashboardApi'
-import { routePaths } from '../../app/router/routes'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../app/auth/useAuth'
-import { StatusChip } from '../../components/ui/StatusChip'
-import { StatCard } from '../../components/ui/StatCard'
-import { ListCard } from '../../components/ui/ListCard'
+import { useActiveOrg } from '../../app/auth/ActiveOrgContext'
+import type { OrganizationMembershipSummary } from '../roles-permissions/rolesPermissionsApi'
+import { getOrganization, type Organization } from '../../app/organizations/organizationsApi'
+import { getCollections, type CollectionSummary } from '../../app/collections/collectionsApi'
+import { getDepartments, type Department } from '../../app/departments/departmentsApi'
+import { getMySubmissions, type GetDocumentsResult } from '../../app/documents/documentsApi'
+import { listConversations, type ConversationListResult } from '../../app/conversations/conversationsApi'
+import { getApprovalQueue, type GetApprovalQueueResult } from '../approval-queue/approvalQueueApi'
+import { getProcessingJobs, type GetProcessingJobsResult } from '../processing-jobs/processingJobsApi'
+import { getAuditEvents, type GetAuditEventsResult } from '../audit-logs/auditLogsApi'
+import { getNotifications, type GetNotificationsResult } from '../notifications/notificationsApi'
+import { listAccessRequests, type ListAccessRequestsResult } from '../access-requests/accessRequestsApi'
+import { EmptyState, PageContainer, Skeleton } from '../../components/ui'
+import { DashboardHeader } from './components/DashboardHeader'
+import { DashboardMetricsGrid } from './components/DashboardMetricsGrid'
+import { QuickActionsWidget } from './components/widgets/QuickActionsWidget'
+import { ApprovalsWidget } from './components/widgets/ApprovalsWidget'
+import { ProcessingWidget } from './components/widgets/ProcessingWidget'
+import { AuditActivityWidget } from './components/widgets/AuditActivityWidget'
+import { MySubmissionsWidget } from './components/widgets/MySubmissionsWidget'
+import { AccessRequestsWidget } from './components/widgets/AccessRequestsWidget'
+import { KnowledgeShelvesWidget } from './components/widgets/KnowledgeShelvesWidget'
+import { DepartmentShelvesWidget } from './components/widgets/DepartmentShelvesWidget'
+import { NotificationsWidget } from './components/widgets/NotificationsWidget'
+import { GovernanceWidget } from './components/widgets/GovernanceWidget'
+import {
+  initialSlice,
+  resolveDashboardPermissions,
+  type DashboardPermissions,
+  type WidgetSlice,
+} from './types'
 
-function getGreetingFromTime(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good morning'
-  if (hour >= 12 && hour < 17) return 'Good afternoon'
-  return 'Good evening'
+interface DashboardState {
+  orgProfile: WidgetSlice<Organization>
+  collections: WidgetSlice<CollectionSummary[]>
+  departments: WidgetSlice<Department[]>
+  approvals: WidgetSlice<Extract<GetApprovalQueueResult, { kind: 'success' }>>
+  processing: WidgetSlice<Extract<GetProcessingJobsResult, { kind: 'success' }>>
+  auditLogs: WidgetSlice<Extract<GetAuditEventsResult, { kind: 'success' }>>
+  mySubmissions: WidgetSlice<Extract<GetDocumentsResult, { kind: 'success' }>>
+  accessRequests: WidgetSlice<Extract<ListAccessRequestsResult, { kind: 'success' }>>
+  notifications: WidgetSlice<Extract<GetNotificationsResult, { kind: 'success' }>>
+  conversations: WidgetSlice<Extract<ConversationListResult, { kind: 'success' }>>
+  lastUpdatedAt: string | null
 }
 
-type DashboardRenderState =
-  | { kind: 'loading' }
-  | { kind: 'success'; overview: DashboardOverview }
-  | { kind: 'error' }
-
-function renderMark(status: ActivityStatus | null) {
-  if (status === 'approved' || status === 'processing' || status === 'pending' || status === 'rejected' || status === 'failed') {
-    return status
+function createInitialState(permissions: DashboardPermissions): DashboardState {
+  return {
+    orgProfile: initialSlice(permissions.canViewOrg),
+    collections: initialSlice(permissions.canViewCollections),
+    departments: initialSlice(permissions.canViewDepartments),
+    approvals: initialSlice(permissions.canReviewDocuments),
+    processing: initialSlice(permissions.canViewProcessing),
+    auditLogs: initialSlice(permissions.canViewAuditLogs),
+    mySubmissions: initialSlice(permissions.canUploadDocuments || permissions.canViewDocuments),
+    accessRequests: initialSlice(permissions.canViewCollections),
+    notifications: initialSlice(true),
+    conversations: initialSlice(permissions.canViewDocuments),
+    lastUpdatedAt: null,
   }
-  return undefined
 }
 
-export function DashboardPage() {
-  const { currentUser } = useAuth()
-  const [state, setState] = useState<DashboardRenderState>({ kind: 'loading' })
+async function fetchAllAuthorizedSlices(
+  orgId: string,
+  permissions: DashboardPermissions,
+): Promise<DashboardState> {
+  const next = createInitialState(permissions)
 
-  const greeting = useMemo(() => {
-    const base = getGreetingFromTime(new Date().getHours())
-    const name = (currentUser?.first_name?.trim()) || null
-    return name ? `${base}, ${name}.` : `${base}.`
-  }, [currentUser])
+  const tasks: Promise<void>[] = []
+
+  if (permissions.canViewOrg) {
+    tasks.push(
+      getOrganization(orgId).then((res) => {
+        if (res.kind === 'success') {
+          next.orgProfile = { status: 'success', data: res.organization }
+        } else if (res.kind === 'forbidden') {
+          next.orgProfile = { status: 'forbidden', data: null }
+        } else {
+          next.orgProfile = { status: 'error', data: null, errorMessage: 'Could not load organization details.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewCollections) {
+    tasks.push(
+      getCollections(orgId).then((res) => {
+        if (res.kind === 'success') {
+          next.collections = { status: 'success', data: res.collections }
+        } else if (res.kind === 'forbidden') {
+          next.collections = { status: 'forbidden', data: null }
+        } else {
+          next.collections = {
+            status: 'error',
+            data: null,
+            errorMessage: (res.kind === 'error' && res.message) || 'Could not load collections.',
+          }
+        }
+      }),
+    )
+
+    tasks.push(
+      listAccessRequests(undefined, orgId).then((res) => {
+        if (res.kind === 'success') {
+          next.accessRequests = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.accessRequests = { status: 'forbidden', data: null }
+        } else {
+          next.accessRequests = { status: 'error', data: null, errorMessage: 'Could not load access requests.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewDepartments) {
+    tasks.push(
+      getDepartments(orgId).then((res) => {
+        if (res.kind === 'success') {
+          next.departments = { status: 'success', data: res.departments }
+        } else if (res.kind === 'forbidden') {
+          next.departments = { status: 'forbidden', data: null }
+        } else {
+          next.departments = { status: 'error', data: null, errorMessage: 'Could not load departments.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canReviewDocuments) {
+    tasks.push(
+      getApprovalQueue(undefined, orgId, 5).then((res) => {
+        if (res.kind === 'success') {
+          next.approvals = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.approvals = { status: 'forbidden', data: null }
+        } else {
+          next.approvals = { status: 'error', data: null, errorMessage: 'Could not load approval queue.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewProcessing) {
+    tasks.push(
+      getProcessingJobs(undefined, orgId, 5).then((res) => {
+        if (res.kind === 'success') {
+          next.processing = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.processing = { status: 'forbidden', data: null }
+        } else {
+          next.processing = { status: 'error', data: null, errorMessage: res.message || 'Could not load processing jobs.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewAuditLogs) {
+    tasks.push(
+      getAuditEvents(orgId, { skip: 0, limit: 5 }).then((res) => {
+        if (res.kind === 'success') {
+          next.auditLogs = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.auditLogs = { status: 'forbidden', data: null }
+        } else {
+          next.auditLogs = { status: 'error', data: null, errorMessage: 'Could not load audit events.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canUploadDocuments || permissions.canViewDocuments) {
+    tasks.push(
+      getMySubmissions(orgId, 5).then((res) => {
+        if (res.kind === 'success') {
+          next.mySubmissions = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.mySubmissions = { status: 'forbidden', data: null }
+        } else {
+          next.mySubmissions = { status: 'error', data: null, errorMessage: 'Could not load submissions.' }
+        }
+      }),
+    )
+  }
+
+  if (permissions.canViewDocuments) {
+    tasks.push(
+      listConversations(orgId, 0, 1).then((res) => {
+        if (res.kind === 'success') {
+          next.conversations = { status: 'success', data: res }
+        } else if (res.kind === 'forbidden') {
+          next.conversations = { status: 'forbidden', data: null }
+        } else {
+          next.conversations = { status: 'error', data: null }
+        }
+      }),
+    )
+  }
+
+  tasks.push(
+    getNotifications(orgId, 5).then((res) => {
+      if (res.kind === 'success') {
+        next.notifications = { status: 'success', data: res }
+      } else if (res.kind === 'forbidden') {
+        next.notifications = { status: 'forbidden', data: null }
+      } else {
+        next.notifications = { status: 'error', data: null, errorMessage: 'Could not load notifications.' }
+      }
+    }),
+  )
+
+  await Promise.allSettled(tasks)
+  next.lastUpdatedAt = new Date().toISOString()
+  return next
+}
+
+interface DashboardWorkspaceProps {
+  activeOrg: OrganizationMembershipSummary
+}
+
+function DashboardWorkspace({ activeOrg }: DashboardWorkspaceProps) {
+  const { currentUser } = useAuth()
+
+  const permissions = useMemo(
+    () =>
+      resolveDashboardPermissions(
+        activeOrg.permissions,
+        activeOrg.role_name,
+        activeOrg.role_is_system,
+      ),
+    [activeOrg.permissions, activeOrg.role_name, activeOrg.role_is_system],
+  )
+
+  const [state, setState] = useState<DashboardState>(() => createInitialState(permissions))
+  const [isRefreshing, setIsRefreshing] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const result = await getDashboardOverview()
-      if (cancelled) return
-      if (result.kind === 'success') setState({ kind: 'success', overview: result.overview })
-      else setState({ kind: 'error' })
+      const next = await fetchAllAuthorizedSlices(activeOrg.id, permissions)
+      if (!cancelled) {
+        setState(next)
+      }
     })()
+
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [activeOrg.id, permissions])
 
-  if (state.kind === 'loading') {
-    return (
-      <section className="dashboard-page dashboard-page-loading" aria-live="polite">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">Overview</p>
-        <h1 className="dashboard-greeting">Preparing your organization overview…</h1>
-      </section>
-    )
-  }
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true)
+    try {
+      const next = await fetchAllAuthorizedSlices(activeOrg.id, permissions)
+      setState(next)
+    } finally {
+      setIsRefreshing(false)
+    }
+  }, [activeOrg.id, permissions])
 
-  if (state.kind === 'error') {
-    return (
-      <section className="dashboard-page dashboard-page-error" aria-live="assertive">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">Overview</p>
-        <h1 className="dashboard-greeting">Dashboard data could not be loaded.</h1>
-        <p className="dashboard-subheading">
-          The organizational overview is temporarily unavailable. Return later or sign out if the issue continues.
-        </p>
-      </section>
-    )
-  }
+  const assignedDepartments = useMemo(() => {
+    if (permissions.canManageDepartments) return []
+    return state.departments.data ?? []
+  }, [permissions.canManageDepartments, state.departments.data])
 
-  const { overview } = state
-  const orgLine = overview.organizationName
-    ? `Here's what is happening across ${overview.organizationName}.`
-    : 'Here\'s what is happening across your organization.'
+  const hasOperationalWidgets =
+    permissions.canReviewDocuments || permissions.canViewProcessing || permissions.canViewAuditLogs
 
   return (
-    <section className="dashboard-page" aria-labelledby="dashboard-greeting-title">
-      <header className="dashboard-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">Overview</p>
-        <h1 id="dashboard-greeting-title" className="dashboard-greeting">{greeting}</h1>
-        <p className="dashboard-subheading">{orgLine}</p>
-      </header>
+    <PageContainer className="cc-dash-page">
+      <DashboardHeader
+        currentUser={currentUser}
+        activeOrg={activeOrg}
+        orgProfile={state.orgProfile.data}
+        assignedDepartments={assignedDepartments}
+        isOwner={permissions.isOwner}
+        isRefreshing={isRefreshing}
+        lastUpdatedAt={state.lastUpdatedAt}
+        onRefresh={() => void handleRefresh()}
+      />
 
-      <section className="dashboard-section" aria-labelledby="metrics-heading">
-        <div className="dashboard-section-header">
-          <h2 id="metrics-heading" className="dashboard-section-title">At a glance</h2>
-        </div>
-        <div className="foundation-grid dashboard-metrics-grid" aria-label="Key metrics">
-          {overview.metrics.map((metric) => <StatCard key={metric.id} {...metric} />)}
-        </div>
-      </section>
+      <QuickActionsWidget permissions={permissions} />
 
-      <section className="dashboard-section" aria-labelledby="activity-heading">
-        <div className="dashboard-section-header">
-          <h2 id="activity-heading" className="dashboard-section-title">Recent activity</h2>
-          <p className="eyebrow">Updated {new Date(overview.generatedAt).toLocaleString()}</p>
-        </div>
-        <ul className="dashboard-activity-list" aria-label="Recent activity items">
-          {overview.recentActivity.map((item) => (
-            <li key={item.id} className="dashboard-activity-item" data-status={renderMark(item.status)}>
-              <div className="dashboard-activity-head">
-                <p className="eyebrow dashboard-activity-timestamp">{item.timestamp}</p>
-                {item.status !== undefined && item.status !== null && <StatusChip status={item.status} />}
-              </div>
-              <p className="dashboard-activity-line">
-                <strong>{item.actorName}</strong>
-                {' '}{item.action}{' '}
-                {item.route
-                  ? <Link className="dashboard-activity-target" to={item.route}>{item.targetLabel}</Link>
-                  : <span className="dashboard-activity-target">{item.targetLabel}</span>}
-              </p>
-              {item.actorEmail && (
-                <p className="dashboard-activity-metadata">{item.actorEmail}</p>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <DashboardMetricsGrid
+        permissions={permissions}
+        collections={state.collections}
+        departments={state.departments}
+        approvals={state.approvals}
+        processing={state.processing}
+        notifications={state.notifications}
+        conversations={state.conversations}
+      />
 
-      <section className="dashboard-section" aria-labelledby="operations-heading">
-        <div className="dashboard-section-header">
-          <h2 id="operations-heading" className="dashboard-section-title">Operations</h2>
+      <div className="cc-dash-workspace-grid">
+        <div className="cc-dash-col-primary">
+          {permissions.canReviewDocuments && <ApprovalsWidget slice={state.approvals} />}
+          {permissions.canViewProcessing && <ProcessingWidget slice={state.processing} />}
+          {(permissions.canUploadDocuments || permissions.canViewDocuments) && (
+            <MySubmissionsWidget
+              slice={state.mySubmissions}
+              canUpload={permissions.canUploadDocuments}
+            />
+          )}
+          {permissions.canViewCollections && (
+            <KnowledgeShelvesWidget
+              slice={state.collections}
+              canManageCollections={permissions.canManageCollections}
+            />
+          )}
+          {!hasOperationalWidgets && permissions.canViewCollections && (
+            <AccessRequestsWidget
+              slice={state.accessRequests}
+              canManageCollections={permissions.canManageCollections}
+            />
+          )}
+          {permissions.canViewAuditLogs && <AuditActivityWidget slice={state.auditLogs} />}
         </div>
-        <div className="dashboard-operational-grid">
-          <ListCard
-            eyebrow="Approvals"
-            cardIndex="A"
-            title="Pending approvals"
-            count={`${overview.pendingApprovals.length.toString()} pending`}
-            items={overview.pendingApprovals}
-            routePath={routePaths.approvalQueue}
-            routeLabel="Go to Approval Queue"
-          />
-          <ListCard
-            eyebrow="Processing"
-            cardIndex="B"
-            title="Processing jobs"
-            count={`${overview.processingSummary.length.toString()} active or failed`}
-            items={overview.processingSummary}
-            routePath={routePaths.processingJobs}
-            routeLabel="Go to Processing Jobs"
-          />
+
+        <div className="cc-dash-col-secondary">
+          {permissions.isOwner && (
+            <GovernanceWidget slice={state.orgProfile} isOwner={permissions.isOwner} />
+          )}
+          <NotificationsWidget slice={state.notifications} />
+          {hasOperationalWidgets && permissions.canViewCollections && (
+            <AccessRequestsWidget
+              slice={state.accessRequests}
+              canManageCollections={permissions.canManageCollections}
+            />
+          )}
+          {permissions.canViewDepartments && (
+            <DepartmentShelvesWidget
+              slice={state.departments}
+              canManageDepartments={permissions.canManageDepartments}
+            />
+          )}
         </div>
-      </section>
-    </section>
+      </div>
+    </PageContainer>
   )
+}
+
+export function DashboardPage() {
+  const { activeOrg, loading: orgLoading } = useActiveOrg()
+
+  if (orgLoading) {
+    return (
+      <PageContainer className="cc-dash-page">
+        <div className="cc-dash-loading-stack" aria-live="polite" aria-label="Loading dashboard">
+          <Skeleton width="35%" height="1rem" />
+          <Skeleton width="55%" height="2.25rem" style={{ marginTop: '0.5rem' }} />
+          <Skeleton width="100%" height="5.5rem" variant="rectangular" style={{ marginTop: '1.25rem' }} />
+          <div className="cc-dash-metrics-grid" style={{ marginTop: '1.5rem' }}>
+            {[1, 2, 3, 4].map((idx) => (
+              <Skeleton key={idx} width="100%" height="8.5rem" variant="card" />
+            ))}
+          </div>
+        </div>
+      </PageContainer>
+    )
+  }
+
+  if (!activeOrg) {
+    return (
+      <PageContainer className="cc-dash-page">
+        <EmptyState
+          title="No active organization selected"
+          description="Join or accept an organization invitation to access your workspace dashboard."
+        />
+      </PageContainer>
+    )
+  }
+
+  return <DashboardWorkspace key={activeOrg.id} activeOrg={activeOrg} />
 }
 
 export default DashboardPage

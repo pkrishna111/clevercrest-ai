@@ -114,10 +114,12 @@ export interface ChatMessageInput {
 
 export interface ChatMessageResponseData {
   conversation_id: string
+  conversation_title?: string | null
   user_message: Message
   assistant_message: Message
   sources: MessageSourceCitation[]
   context_utilized: boolean
+  response_mode?: string
   execution_time_ms: number
   created_at: string
 }

@@ -249,7 +249,7 @@ export function ConversationList({
                     </div>
 
                     <div
-                      className="ai-conversation-hover-actions"
+                      className={`ai-conversation-hover-actions ${isActive ? 'is-active-actions' : ''}`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button

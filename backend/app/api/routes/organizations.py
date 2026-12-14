@@ -96,6 +96,7 @@ def list_organizations(
                 name=organization.name,
                 slug=organization.slug,
                 status=organization.status.value,
+                logo_url=organization.logo_url,
                 role_id=str(role.id),
                 role_name=role.name,
                 role_is_system=role.is_system,
@@ -172,6 +173,7 @@ def update_organization(
             db,
             organization=organization,
             fields_set=update_request.model_fields_set,
+            current_user_id=current_membership.user_id,
             name=update_request.name,
             description=update_request.description,
             logo_url=update_request.logo_url,
@@ -264,6 +266,7 @@ def update_organization_settings_endpoint(
             db,
             organization=organization,
             updates=settings_value,
+            current_user_id=current_membership.user_id,
         )
     except OrganizationServiceError as exc:
         raise HTTPException(

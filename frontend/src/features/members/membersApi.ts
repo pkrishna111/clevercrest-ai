@@ -80,10 +80,16 @@ export type InvitationState = 'pending' | 'accepted' | 'revoked' | 'expired'
  * `id` is the **membership** id, not the user id: it is what the role and status
  * endpoints take, and what `user_id` is for when the account itself matters.
  */
+export interface DepartmentAssignment {
+  id: string
+  name: string
+  is_primary: boolean
+}
+
 export interface Member {
   id: string
   user_id: string
-  email: string
+  email: string | null
   first_name: string
   last_name: string | null
   membership_status: MembershipStatus
@@ -91,7 +97,10 @@ export interface Member {
   role_name: string
   role_is_system: boolean
   joined_at: string
-  is_email_verified: boolean
+  is_email_verified: boolean | null
+  department_id?: string | null
+  department_name?: string | null
+  departments?: DepartmentAssignment[]
 }
 
 /** A pending or closed invitation for this organization. */
@@ -102,6 +111,8 @@ export interface Invitation {
   role_id: string
   role_name: string
   role_is_system: boolean
+  department_id?: string | null
+  department_name?: string | null
   invited_by_user_id: string | null
   invited_by_email: string | null
   expires_at: string
@@ -114,6 +125,7 @@ export interface Invitation {
 export interface InvitationCreateInput {
   email: string
   role_id: string
+  department_id?: string | null
 }
 
 export interface InvitationAccepted {
@@ -268,10 +280,31 @@ function jsonHeaders(): Record<string, string> {
  * ones. Removal is a soft operation, so a removed member still has a row and an
  * administrator has to be able to see them in order to reactivate.
  */
-export async function getMembers(organizationId: string): Promise<MembersResult> {
+export interface GetMembersOptions {
+  query?: string
+  department_id?: string
+  status?: string
+}
+
+export async function getMembers(
+  organizationId: string,
+  options?: GetMembersOptions,
+): Promise<MembersResult> {
   try {
+    const params = new URLSearchParams()
+    if (options?.query && options.query.trim()) {
+      params.set('search', options.query.trim())
+    }
+    if (options?.department_id && options.department_id !== 'all') {
+      params.set('department_id', options.department_id)
+    }
+    if (options?.status && options.status !== 'all') {
+      params.set('status', options.status)
+    }
+    const qs = params.toString() ? `?${params.toString()}` : ''
+
     const response = await fetch(
-      `${apiBaseUrl}/organizations/${organizationId}/members`,
+      `${apiBaseUrl}/organizations/${organizationId}/members${qs}`,
       {
         method: 'GET',
         credentials: 'include',
@@ -309,7 +342,7 @@ export async function getMembers(organizationId: string): Promise<MembersResult>
 async function sendMemberMutation(
   organizationId: string,
   memberId: string,
-  path: 'role' | 'status',
+  path: 'role' | 'status' | 'department',
   body: Record<string, unknown>,
 ): Promise<MemberMutationResult> {
   try {
@@ -388,6 +421,17 @@ export function updateMemberStatus(
   return sendMemberMutation(organizationId, memberId, 'status', { status })
 }
 
+/**
+ * Assign a member to a primary department, or unassign them by passing null.
+ */
+export function updateMemberDepartment(
+  organizationId: string,
+  memberId: string,
+  departmentId: string | null,
+): Promise<MemberMutationResult> {
+  return sendMemberMutation(organizationId, memberId, 'department', { department_id: departmentId })
+}
+
 // --- Invitations ------------------------------------------------------------
 
 /**
@@ -411,6 +455,7 @@ export async function createInvitation(
         body: JSON.stringify({
           email: input.email,
           role_id: input.role_id,
+          department_id: input.department_id || null,
         }),
       },
     )
@@ -764,17 +809,17 @@ export function filterMembers(
     const haystack = [
       member.first_name,
       member.last_name ?? '',
-      member.email,
+      member.email ?? '',
       member.role_name,
     ]
 
-    return haystack.some((value) => value.toLowerCase().includes(needle))
+    return haystack.some((value) => Boolean(value && value.toLowerCase().includes(needle)))
   })
 }
 
 /** A member's display name, tolerating a missing last name. */
 export function memberDisplayName(member: Member): string {
-  return `${member.first_name} ${member.last_name ?? ''}`.trim() || member.email
+  return `${member.first_name} ${member.last_name ?? ''}`.trim() || (member.email ?? 'Colleague')
 }
 
 /**

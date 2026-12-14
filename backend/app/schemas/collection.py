@@ -78,6 +78,37 @@ class CollectionResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     document_count: int = 0
+    approved_document_count: int = 0
+    pending_approval_document_count: int = 0
+    shared_department_ids: list[UUID] = Field(default_factory=list)
+
+
+class CollectionShareCreate(BaseModel):
+    """Payload to share a collection with another department."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: UUID
+
+
+class CollectionShareResponse(BaseModel):
+    """Details of a collection department share."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organization_id: UUID
+    collection_id: UUID
+    department_id: UUID
+    department_name: str
+    created_at: datetime
+    created_by_user_id: UUID | None = None
+
+
+class CollectionShareListResponse(BaseModel):
+    """List of department shares for a collection."""
+
+    shares: list[CollectionShareResponse]
 
 
 class CollectionDetailResponse(CollectionResponse):

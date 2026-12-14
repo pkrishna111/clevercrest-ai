@@ -1,149 +1,144 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { RoleEditor, type RoleEditorValues } from './components/RoleEditor'
-import { RoleTable } from './components/RoleTable'
+import {
+  Building2,
+  Plus,
+  Shield,
+  ShieldAlert,
+} from 'lucide-react'
+import { useActiveOrg } from '../../app/auth/ActiveOrgContext'
+import { AccessDenied } from '../../app/auth/AccessDenied'
 import {
   createRole,
   deleteRole,
-  getOrganizations,
   getPermissions,
   getRole,
   getRoles,
-  resolveActiveOrganization,
+  groupPermissionsIntoDomains,
   roleMutationErrorMessage,
   updateRole,
-  type OrganizationMembershipSummary,
   type RoleDetail,
   type RolePermission,
   type RoleSummary,
 } from './rolesPermissionsApi'
+import { RoleSelector } from './components/RoleSelector'
+import { PermissionWorkspace } from './components/PermissionWorkspace'
+import { CreateRoleModal } from './components/CreateRoleModal'
+import { DeleteRoleModal } from './components/DeleteRoleModal'
+import { useToast } from '../../components/ui/useToast'
 
-type RolesPermissionsRenderState =
+type PageLoadState =
   | { kind: 'loading' }
   | { kind: 'forbidden' }
   | { kind: 'no_organization' }
   | { kind: 'not_found' }
-  | { kind: 'error' }
-  | { kind: 'success' }
-
-type EditorMode = 'view' | 'create' | 'edit'
-
-interface LoadedData {
-  organization: OrganizationMembershipSummary
-  permissions: RolePermission[]
-  roles: RoleSummary[]
-}
-
-type Notice =
-  | { tone: 'success'; text: string }
-  | { tone: 'error'; text: string }
-
-type PendingDelete = { role: RoleSummary } | null
+  | { kind: 'error'; message?: string }
+  | { kind: 'ready' }
 
 export function RolesPermissionsPage() {
-  const [state, setState] = useState<RolesPermissionsRenderState>({ kind: 'loading' })
-  const [data, setData] = useState<LoadedData | null>(null)
+  const { activeOrg, loading: orgLoading } = useActiveOrg()
+  const toast = useToast()
+
+  const [loadState, setLoadState] = useState<PageLoadState>({ kind: 'loading' })
+  const [permissions, setPermissions] = useState<RolePermission[]>([])
+  const [roles, setRoles] = useState<RoleSummary[]>([])
 
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null)
   const [selectedRole, setSelectedRole] = useState<RoleDetail | null>(null)
   const [roleLoading, setRoleLoading] = useState(false)
 
-  const [editorMode, setEditorMode] = useState<EditorMode>('view')
-  const [submitting, setSubmitting] = useState(false)
-  const [nameError, setNameError] = useState<string | null>(null)
-  const [descriptionError, setDescriptionError] = useState<string | null>(null)
+  // Draft state for selected role
+  const [draftPermissions, setDraftPermissions] = useState<Set<string>>(new Set())
+  const [draftDescription, setDraftDescription] = useState<string>('')
 
-  const [notice, setNotice] = useState<Notice | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null)
-  const [deleting, setDeleting] = useState(false)
+  // Modals & Action States
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [isCreatingRole, setIsCreatingRole] = useState(false)
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false)
+  const [isDeletingRole, setIsDeletingRole] = useState(false)
+  const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null)
 
-  const organizationId = data?.organization.id ?? null
+  // Notices & Operation Feedback
+  const [isSaving, setIsSaving] = useState(false)
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
 
-  // Tenant discovery, then the catalogue and role list. Every organization-scoped
-  // endpoint needs an organization id, and /auth/me deliberately carries none.
+  const organizationId = activeOrg?.id ?? null
+  const isOwner = activeOrg?.role_name?.toLowerCase() === 'owner'
+  const canManageRoles = isOwner || (activeOrg?.permissions?.includes('roles.manage') ?? false)
+
+  // 1. Initial Load: permissions catalogue & organization roles
   useEffect(() => {
+    if (orgLoading) return
+
+    if (!activeOrg || !organizationId) {
+      setLoadState({ kind: 'no_organization' })
+      return
+    }
+
     let cancelled = false
 
     void (async () => {
-      const organizationsResult = await getOrganizations()
-
-      if (cancelled) return
-
-      if (organizationsResult.kind === 'unauthenticated') {
-        setState({ kind: 'error' })
-        return
-      }
-
-      if (organizationsResult.kind !== 'success') {
-        setState({ kind: 'error' })
-        return
-      }
-
-      const organization = resolveActiveOrganization(organizationsResult.organizations)
-
-      if (!organization) {
-        setState({ kind: 'no_organization' })
-        return
-      }
+      setLoadState({ kind: 'loading' })
 
       const [permissionsResult, rolesResult] = await Promise.all([
-        getPermissions(organization.id),
-        getRoles(organization.id),
+        getPermissions(organizationId),
+        getRoles(organizationId),
       ])
 
       if (cancelled) return
 
       if (permissionsResult.kind === 'forbidden' || rolesResult.kind === 'forbidden') {
-        setState({ kind: 'forbidden' })
+        setLoadState({ kind: 'forbidden' })
         return
       }
 
-      if (
-        permissionsResult.kind === 'not_found' ||
-        rolesResult.kind === 'not_found'
-      ) {
-        setState({ kind: 'not_found' })
+      if (permissionsResult.kind === 'not_found' || rolesResult.kind === 'not_found') {
+        setLoadState({ kind: 'not_found' })
         return
       }
 
       if (permissionsResult.kind !== 'success' || rolesResult.kind !== 'success') {
-        setState({ kind: 'error' })
+        setLoadState({ kind: 'error' })
         return
       }
 
-      setData({
-        organization,
-        permissions: permissionsResult.permissions,
-        roles: rolesResult.roles,
-      })
-      setState({ kind: 'success' })
+      setPermissions(permissionsResult.permissions)
+      setRoles(rolesResult.roles)
+      setLoadState({ kind: 'ready' })
+
+      // Auto-select the first role if none is selected yet (prefer admin or owner)
+      if (rolesResult.roles.length > 0) {
+        const preferredRole =
+          rolesResult.roles.find((r) => r.name.toLowerCase() === 'admin') ||
+          rolesResult.roles.find((r) => r.name.toLowerCase() === 'owner') ||
+          rolesResult.roles[0]
+
+        setSelectedRoleId(preferredRole.id)
+      }
     })()
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [activeOrg, organizationId, orgLoading])
 
-  // Permission sets are only fetched per role, because the list endpoint
-  // deliberately omits them. The counts shown in the table come from the
-  // details already fetched this session.
-  const loadRole = useCallback(
+  // 2. Load Selected Role Details
+  const loadRoleDetail = useCallback(
     async (roleId: string) => {
       if (!organizationId) return
 
       setRoleLoading(true)
-
       try {
         const result = await getRole(organizationId, roleId)
-
         if (result.kind === 'success') {
           setSelectedRole(result.role)
-          return
-        }
-
-        if (result.kind === 'not_found') {
-          setNotice({ tone: 'error', text: 'That role no longer exists.' })
+          setDraftPermissions(new Set(result.role.permissions.map((p) => p.id)))
+          setDraftDescription(result.role.description || '')
+        } else if (result.kind === 'not_found') {
+          setNotice({ tone: 'error', text: 'The selected role no longer exists.' })
           setSelectedRole(null)
           setSelectedRoleId(null)
+        } else {
+          setNotice({ tone: 'error', text: 'Could not load role details.' })
         }
       } finally {
         setRoleLoading(false)
@@ -152,414 +147,365 @@ export function RolesPermissionsPage() {
     [organizationId],
   )
 
-  function handleSelectRole(role: RoleSummary) {
-    setNotice(null)
-    setPendingDelete(null)
-    setNameError(null)
-    setDescriptionError(null)
-    setEditorMode('view')
-    setSelectedRoleId(role.id)
-    void loadRole(role.id)
-  }
+  useEffect(() => {
+    if (selectedRoleId) {
+      void loadRoleDetail(selectedRoleId)
+    }
+  }, [selectedRoleId, loadRoleDetail])
 
-  function handleStartCreate() {
-    setNotice(null)
-    setPendingDelete(null)
-    setSelectedRoleId(null)
-    setSelectedRole(null)
-    setNameError(null)
-    setDescriptionError(null)
-    setEditorMode('create')
-  }
+  // 3. Group the global 24 permissions into the 9 canonical domains
+  const domainGroups = useMemo(() => {
+    return groupPermissionsIntoDomains(permissions)
+  }, [permissions])
 
-  function handleStartEdit() {
-    if (!selectedRole || selectedRole.is_system) return
+  // 4. Compute changes diff between draft state and saved role
+  const hasChanges = useMemo(() => {
+    if (!selectedRole) return false
+    const origPerms = new Set(selectedRole.permissions.map((p) => p.id))
+    const isDescChanged = draftDescription.trim() !== (selectedRole.description || '').trim()
+    const arePermsChanged =
+      draftPermissions.size !== origPerms.size ||
+      Array.from(draftPermissions).some((id) => !origPerms.has(id))
+    return isDescChanged || arePermsChanged
+  }, [draftPermissions, draftDescription, selectedRole])
 
-    setNotice(null)
-    setPendingDelete(null)
-    setNameError(null)
-    setDescriptionError(null)
-    setEditorMode('edit')
-  }
-
-  function handleCancelEditor() {
-    setNameError(null)
-    setDescriptionError(null)
-    setEditorMode('view')
-
+  // Permission counts map for the role selector
+  const permissionCounts = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {}
+    for (const r of roles) {
+      map[r.id] = r.permission_count ?? r.permissions?.length ?? 0
+    }
     if (selectedRole) {
-      void loadRole(selectedRole.id)
+      map[selectedRole.id] = selectedRole.permissions.length
     }
+    return map
+  }, [roles, selectedRole])
+
+  // Handler: Selecting a role
+  const handleSelectRole = (role: RoleSummary) => {
+    if (role.id === selectedRoleId) return
+    setNotice(null)
+    setSelectedRoleId(role.id)
   }
 
-  async function refreshRoles() {
-    if (!organizationId) return
-
-    const rolesResult = await getRoles(organizationId)
-
-    if (rolesResult.kind === 'success') {
-      setData((current) => (current ? { ...current, roles: rolesResult.roles } : current))
-    }
+  // Handler: Toggle single permission
+  const handleTogglePermission = (permissionId: string, nextState: boolean) => {
+    setDraftPermissions((prev) => {
+      const next = new Set(prev)
+      if (nextState) {
+        next.add(permissionId)
+      } else {
+        next.delete(permissionId)
+      }
+      return next
+    })
   }
 
-  async function handleSubmit(values: RoleEditorValues) {
-    if (!organizationId) return
+  // Handler: Grant all in domain group
+  const handleGrantAllInGroup = (ids: string[]) => {
+    setDraftPermissions((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) next.add(id)
+      return next
+    })
+  }
 
-    setSubmitting(true)
-    setNameError(null)
-    setDescriptionError(null)
+  // Handler: Revoke all in domain group
+  const handleRevokeAllInGroup = (ids: string[]) => {
+    setDraftPermissions((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) next.delete(id)
+      return next
+    })
+  }
+
+  // Handler: Discard changes
+  const handleDiscardChanges = () => {
+    if (!selectedRole) return
+    setDraftPermissions(new Set(selectedRole.permissions.map((p) => p.id)))
+    setDraftDescription(selectedRole.description || '')
+    setNotice(null)
+  }
+
+  // Handler: Save changes
+  const handleSaveChanges = async () => {
+    if (!organizationId || !selectedRole) return
+
+    setIsSaving(true)
+    setNotice(null)
 
     try {
-      const result =
-        editorMode === 'create'
-          ? await createRole(organizationId, {
-              name: values.name,
-              description: values.description,
-              permissions: values.permissionIds,
-            })
-          : await updateRole(organizationId, selectedRoleId ?? '', {
-              name: values.name,
-              description: values.description,
-              permissions: values.permissionIds,
-            })
-
-      const failure = roleMutationErrorMessage(result)
-
-      if (failure !== null) {
-        setNotice({ tone: 'error', text: failure })
-        return
+      const updatePayload = {
+        description: draftDescription.trim() ? draftDescription.trim() : null,
+        permissions: Array.from(draftPermissions),
       }
 
-      setEditorMode('view')
-      setNotice({
-        tone: 'success',
-        text: result.kind === 'success' ? result.message : 'Role saved.',
-      })
+      const result = await updateRole(organizationId, selectedRole.id, updatePayload)
 
-      // The mutation response already carries the saved role with its resolved
-      // permissions, so there is no need to re-fetch it.
       if (result.kind === 'success' && result.role) {
         setSelectedRole(result.role)
-        setSelectedRoleId(result.role.id)
-      }
+        setDraftPermissions(new Set(result.role.permissions.map((p) => p.id)))
+        setDraftDescription(result.role.description || '')
 
-      await refreshRoles()
+        // Update in roles list
+        setRoles((currentRoles) =>
+          currentRoles.map((r) =>
+            r.id === result.role!.id
+              ? {
+                  ...r,
+                  description: result.role!.description,
+                  permission_count: result.role!.permission_count,
+                  is_customized: result.role!.is_customized,
+                }
+              : r,
+          ),
+        )
+
+        const successMsg = result.message || `Successfully updated role "${selectedRole.name}".`
+        setNotice({
+          tone: 'success',
+          text: successMsg,
+        })
+        toast.success(successMsg)
+      } else {
+        const errorText = roleMutationErrorMessage(result) || 'Could not update role permissions.'
+        setNotice({
+          tone: 'error',
+          text: errorText,
+        })
+        toast.error(errorText)
+      }
     } finally {
-      setSubmitting(false)
+      setIsSaving(false)
     }
   }
 
-  async function handleConfirmDelete() {
-    if (!organizationId || !pendingDelete) return
+  // Handler: Create custom role
+  const handleCreateRole = async (
+    name: string,
+    description: string | null,
+    permissionIds: string[],
+  ): Promise<boolean> => {
+    if (!organizationId) return false
 
-    setDeleting(true)
+    setIsCreatingRole(true)
+    setNotice(null)
 
     try {
-      const result = await deleteRole(organizationId, pendingDelete.role.id)
-      const failure = roleMutationErrorMessage(result)
-
-      if (failure !== null) {
-        setNotice({ tone: 'error', text: failure })
-        return
-      }
-
-      setNotice({
-        tone: 'success',
-        text: result.kind === 'success' ? result.message : 'Role deleted.',
+      const result = await createRole(organizationId, {
+        name,
+        description,
+        permissions: permissionIds,
       })
-      setPendingDelete(null)
-      setSelectedRole(null)
-      setSelectedRoleId(null)
-      setEditorMode('view')
 
-      await refreshRoles()
+      if (result.kind === 'success' && result.role) {
+        const newRole = result.role
+        setRoles((prev) => [...prev, newRole])
+        setSelectedRoleId(newRole.id)
+        setSelectedRole(newRole)
+        setDraftPermissions(new Set(newRole.permissions.map((p) => p.id)))
+        setDraftDescription(newRole.description || '')
+
+        const successText = result.message || `Custom role "${newRole.name}" created successfully.`
+        setNotice({
+          tone: 'success',
+          text: successText,
+        })
+        toast.success(successText)
+        return true
+      } else {
+        const errorMsg = roleMutationErrorMessage(result) || 'Failed to create role.'
+        setNotice({ tone: 'error', text: errorMsg })
+        toast.error(errorMsg)
+        return false
+      }
     } finally {
-      setDeleting(false)
+      setIsCreatingRole(false)
     }
   }
 
-  const permissionCounts = useMemo<Record<string, number>>(() => {
-    const counts: Record<string, number> = {}
+  // Handler: Delete custom role
+  const handleConfirmDeleteRole = async () => {
+    if (!organizationId || !selectedRole) return
 
-    if (data?.roles) {
-      for (const r of data.roles) {
-        if (typeof r.permission_count === 'number') {
-          counts[r.id] = r.permission_count
-        } else if (r.permissions) {
-          counts[r.id] = r.permissions.length
+    setIsDeletingRole(true)
+    setDeleteErrorMessage(null)
+
+    try {
+      const result = await deleteRole(organizationId, selectedRole.id)
+
+      if (result.kind === 'success') {
+        const remainingRoles = roles.filter((r) => r.id !== selectedRole.id)
+        setRoles(remainingRoles)
+        setIsDeleteModalOpen(false)
+
+        // Select first available role
+        if (remainingRoles.length > 0) {
+          const fallback =
+            remainingRoles.find((r) => r.name.toLowerCase() === 'admin') || remainingRoles[0]
+          setSelectedRoleId(fallback.id)
+        } else {
+          setSelectedRoleId(null)
+          setSelectedRole(null)
         }
+
+        const delMsg = result.message || `Role "${selectedRole.name}" deleted.`
+        setNotice({
+          tone: 'success',
+          text: delMsg,
+        })
+        toast.success(delMsg)
+      } else {
+        const msg = roleMutationErrorMessage(result) || 'Failed to delete role.'
+        setDeleteErrorMessage(msg)
+        toast.error(msg)
       }
+    } finally {
+      setIsDeletingRole(false)
     }
+  }
 
-    if (selectedRole) {
-      counts[selectedRole.id] = selectedRole.permissions.length
-    }
+  // --- Render Fallbacks ---
+  if (loadState.kind === 'loading' || orgLoading) {
+    return (
+      <div className="role-studio-loading-shell" aria-live="polite" role="status">
+        <div className="studio-spinner" aria-hidden="true" />
+        <p>Loading Role Studio…</p>
+      </div>
+    )
+  }
 
-    return counts
-  }, [data, selectedRole])
+  if (loadState.kind === 'forbidden') {
+    return <AccessDenied requiredPermissions={['roles.view']} />
+  }
 
-  const summary = useMemo(() => {
-    if (!data) return ''
+  if (loadState.kind === 'no_organization') {
+    return (
+      <div className="studio-error-state" role="alert">
+        <ShieldAlert size={32} className="studio-error-icon" aria-hidden="true" />
+        <h2>No Active Organization</h2>
+        <p>You must belong to an active organization to configure roles and permissions.</p>
+      </div>
+    )
+  }
 
-    const custom = data.roles.filter((role) => !role.is_system).length
-    const system = data.roles.length - custom
-
-    return `${data.roles.length} roles · ${system} system · ${custom} custom · ${data.permissions.length} permissions`
-  }, [data])
+  if (loadState.kind === 'error' || loadState.kind === 'not_found') {
+    return (
+      <div className="studio-error-state" role="alert">
+        <ShieldAlert size={32} className="studio-error-icon" aria-hidden="true" />
+        <h2>Role Studio Unavailable</h2>
+        <p>
+          Could not load the organization role catalogue. Please verify your connection or try again.
+        </p>
+      </div>
+    )
+  }
 
   return (
-    <section className="roles-permissions-page" aria-labelledby="roles-permissions-title">
-      <header className="roles-permissions-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">Organization</p>
-        <h1 id="roles-permissions-title" className="roles-permissions-title">
-          Roles &amp; Permissions
-        </h1>
-        <p className="roles-permissions-subheading">
-          Define what each role in {data?.organization.name ?? 'this organization'} can see and
-          change. System roles are fixed; custom roles can be edited and deleted.
-        </p>
-      </header>
-
-      {state.kind === 'loading' && (
-        <p className="roles-permissions-state" role="status" aria-live="polite">
-          Loading roles and permissions…
-        </p>
-      )}
-
-      {state.kind === 'forbidden' && (
-        <div
-          className="roles-permissions-state roles-permissions-state-error"
-          role="alert"
-          aria-live="assertive"
-        >
-          <p className="eyebrow">Not permitted</p>
-          <p>
-            Your membership does not carry the roles.view permission, so the role catalog is not
-            available to you.
+    <div className="role-studio-page" aria-labelledby="role-studio-title">
+      {/* Top Banner & Context Header */}
+      <header className="role-studio-header">
+        <div className="role-studio-header-main">
+          <div className="crest-divider" aria-hidden="true">
+            <span />
+            <span />
+          </div>
+          <p className="eyebrow">Organization · Access &amp; Governance</p>
+          <h1 id="role-studio-title" className="role-studio-title">
+            Role Studio
+          </h1>
+          <p className="role-studio-subtitle">
+            Configure enterprise roles, fine-grained access boundaries, and operational permissions
+            for <strong>{activeOrg?.name}</strong>.
           </p>
         </div>
-      )}
 
-      {state.kind === 'no_organization' && (
-        <div className="roles-permissions-state roles-permissions-state-error" role="alert">
-          <p className="eyebrow">No organization</p>
-          <p>
-            Your account is not an active member of any organization, so there are no roles to
-            manage.
-          </p>
-        </div>
-      )}
-
-      {state.kind === 'not_found' && (
-        <div className="roles-permissions-state roles-permissions-state-error" role="alert">
-          <p className="eyebrow">Unavailable</p>
-          <p>
-            The permission catalogue could not be found. Apply the latest database migrations, then
-            return shortly.
-          </p>
-        </div>
-      )}
-
-      {state.kind === 'error' && (
-        <div
-          className="roles-permissions-state roles-permissions-state-error"
-          role="alert"
-          aria-live="assertive"
-        >
-          <p className="eyebrow">Unavailable</p>
-          <p>
-            Roles and permissions could not be loaded. Return shortly or sign out if the issue
-            continues.
-          </p>
-        </div>
-      )}
-
-      {state.kind === 'success' && data && (
-        <>
-          <div className="roles-permissions-controls">
-            <p className="roles-permissions-summary">{summary}</p>
-            <button
-              type="button"
-              className="roles-permissions-button-primary"
-              onClick={handleStartCreate}
-            >
-              New role
-            </button>
+        <div className="role-studio-header-context">
+          <div className="studio-context-pills">
+            <div className="studio-context-pill">
+              <Building2 size={14} aria-hidden="true" />
+              <span>{activeOrg?.name}</span>
+            </div>
+            <div className="studio-context-pill studio-context-role-pill">
+              <Shield size={14} aria-hidden="true" />
+              <span>Acting as {activeOrg?.role_name}</span>
+            </div>
           </div>
 
-          {notice && (
-            <div
-              className={`roles-permissions-notice roles-permissions-notice-${notice.tone}`}
-              role={notice.tone === 'error' ? 'alert' : 'status'}
-              aria-live={notice.tone === 'error' ? 'assertive' : 'polite'}
+          {canManageRoles && (
+            <button
+              type="button"
+              className="studio-btn studio-btn-primary studio-btn-header"
+              onClick={() => setIsCreateModalOpen(true)}
             >
-              <p className="eyebrow">
-                {notice.tone === 'error' ? 'Not applied' : 'Saved'}
-              </p>
-              <p>{notice.text}</p>
-            </div>
+              <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+              <span>Create Custom Role</span>
+            </button>
           )}
+        </div>
+      </header>
 
-          {data.roles.length === 0 ? (
-            <div className="roles-permissions-empty">
-              <p className="eyebrow">No roles</p>
-              <p>
-                This organization has no roles yet. Create one to start assigning permissions.
-              </p>
-            </div>
-          ) : (
-            <RoleTable
-              roles={data.roles}
-              permissionCounts={permissionCounts}
-              selectedRoleId={selectedRoleId}
-              onSelect={handleSelectRole}
-            />
-          )}
+      {/* Main Studio Two-Column Layout */}
+      <div className="role-studio-workspace-container">
+        {/* Left Column: Role Selector (Master) */}
+        <RoleSelector
+          roles={roles}
+          selectedRoleId={selectedRoleId}
+          onSelectRole={handleSelectRole}
+          canCreateRole={canManageRoles}
+          onOpenCreateModal={() => setIsCreateModalOpen(true)}
+          permissionCounts={permissionCounts}
+        />
 
-          <section
-            className="foundation-card roles-permissions-panel"
-            aria-labelledby="roles-permissions-panel-title"
-          >
-            <div className="stat-card-top">
-              <span className="card-index">01</span>
-              <p className="eyebrow">Role detail</p>
-            </div>
+        {/* Right Column: Permission Workspace (Detail) */}
+        <PermissionWorkspace
+          selectedRole={selectedRole}
+          domainGroups={domainGroups}
+          roleLoading={roleLoading}
+          isOwner={isOwner}
+          canManageRoles={canManageRoles}
+          draftPermissions={draftPermissions}
+          draftDescription={draftDescription}
+          hasChanges={hasChanges}
+          onTogglePermission={handleTogglePermission}
+          onGrantAllInGroup={handleGrantAllInGroup}
+          onRevokeAllInGroup={handleRevokeAllInGroup}
+          onChangeDescription={setDraftDescription}
+          onSaveChanges={handleSaveChanges}
+          onDiscardChanges={handleDiscardChanges}
+          onDeleteRole={() => {
+            setDeleteErrorMessage(null)
+            setIsDeleteModalOpen(true)
+          }}
+          isSaving={isSaving}
+          isDeleting={isDeletingRole}
+          saveNotice={notice}
+          onDismissNotice={() => setNotice(null)}
+        />
+      </div>
 
-            <h2 id="roles-permissions-panel-title" className="stat-card-title">
-              {editorMode === 'create'
-                ? 'New role'
-                : selectedRole
-                  ? selectedRole.name
-                  : 'Select a role'}
-            </h2>
+      {/* Create Custom Role Modal */}
+      <CreateRoleModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        domainGroups={domainGroups}
+        onSubmit={handleCreateRole}
+        isSubmitting={isCreatingRole}
+      />
 
-            {editorMode === 'create' && (
-              <RoleEditor
-                key="create"
-                role={null}
-                isCreating
-                permissions={data.permissions}
-                submitting={submitting}
-                nameError={nameError}
-                descriptionError={descriptionError}
-                onSubmit={handleSubmit}
-                onCancel={handleCancelEditor}
-              />
-            )}
-
-            {editorMode === 'view' && selectedRole && (
-              <>
-                {selectedRole.is_system && (
-                  <p className="roles-permissions-notice-inline">
-                    This is a system role. Its permissions are fixed and cannot be changed.
-                  </p>
-                )}
-
-                {roleLoading && (
-                  <p className="roles-permissions-state" role="status" aria-live="polite">
-                    Loading permissions…
-                  </p>
-                )}
-
-                {!roleLoading && (
-                  <dl className="roles-permissions-facts">
-                    <div>
-                      <dt>Type</dt>
-                      <dd>{selectedRole.is_system ? 'System role' : 'Custom role'}</dd>
-                    </div>
-                    <div>
-                      <dt>Description</dt>
-                      <dd>{selectedRole.description || 'None'}</dd>
-                    </div>
-                    <div>
-                      <dt>Permissions</dt>
-                      <dd>{selectedRole.permissions.length}</dd>
-                    </div>
-                  </dl>
-                )}
-
-                {!selectedRole.is_system && (
-                  <div className="roles-permissions-panel-actions">
-                    <button
-                      type="button"
-                      className="roles-permissions-button-primary"
-                      onClick={handleStartEdit}
-                      disabled={roleLoading}
-                    >
-                      Edit role
-                    </button>
-                    <button
-                      type="button"
-                      className="roles-permissions-button-danger"
-                      onClick={() => setPendingDelete({ role: selectedRole })}
-                      disabled={roleLoading || deleting}
-                    >
-                      Delete role
-                    </button>
-                  </div>
-                )}
-
-                {pendingDelete && (
-                  <div className="roles-permissions-confirm" role="alert">
-                    <p className="eyebrow">Confirm deletion</p>
-                    <p>
-                      Delete {pendingDelete.role.name}? Members currently holding this role keep
-                      their membership, but the role can no longer be assigned. This cannot be
-                      undone.
-                    </p>
-                    <div className="roles-permissions-confirm-actions">
-                      <button
-                        type="button"
-                        className="roles-permissions-button-danger"
-                        onClick={handleConfirmDelete}
-                        disabled={deleting}
-                      >
-                        {deleting ? 'Deleting…' : 'Delete role'}
-                      </button>
-                      <button
-                        type="button"
-                        className="roles-permissions-button-secondary"
-                        onClick={() => setPendingDelete(null)}
-                        disabled={deleting}
-                      >
-                        Keep role
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {editorMode === 'view' && !selectedRole && (
-              <p className="roles-permissions-state">
-                Choose a role from the catalog above to review its permissions, or create a new
-                role.
-              </p>
-            )}
-
-            {editorMode === 'edit' && selectedRole && (
-              <RoleEditor
-                key={`edit-${selectedRole.id}-${selectedRole.updated_at}`}
-                role={selectedRole}
-                isCreating={false}
-                permissions={data.permissions}
-                submitting={submitting}
-                nameError={nameError}
-                descriptionError={descriptionError}
-                onSubmit={handleSubmit}
-                onCancel={handleCancelEditor}
-              />
-            )}
-          </section>
-
-          <p className="roles-permissions-footnote">
-            You are viewing this as {data.organization.role_name} in {data.organization.name}.
-            Changes take effect for members the next time they load the application.
-          </p>
-        </>
-      )}
-    </section>
+      {/* Delete Custom Role Confirmation Dialog */}
+      <DeleteRoleModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false)
+          setDeleteErrorMessage(null)
+        }}
+        role={selectedRole}
+        onConfirmDelete={handleConfirmDeleteRole}
+        isDeleting={isDeletingRole}
+        errorMessage={deleteErrorMessage}
+      />
+    </div>
   )
 }
 

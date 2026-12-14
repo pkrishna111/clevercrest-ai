@@ -29,6 +29,8 @@ export interface MemberTableProps {
   onConfirmStatus: () => void
   /** True if viewer has permission to manage members. */
   canManageMembers?: boolean
+  departments?: readonly { id: string; name: string }[]
+  onDepartmentChange?: (member: Member, departmentId: string | null) => void
 }
 
 const STATUS_LABELS: Record<MembershipStatus, string> = {
@@ -104,6 +106,8 @@ export function MemberTable({
   currentUserId,
   assignableRoleIds,
   canManageMembers = true,
+  departments,
+  onDepartmentChange,
   onRoleChange,
   onRequestStatus,
   onCancelStatus,
@@ -115,6 +119,7 @@ export function MemberTable({
         <tr>
           <th scope="col">Name</th>
           <th scope="col">Email</th>
+          <th scope="col">Department</th>
           <th scope="col">Role</th>
           <th scope="col">Status</th>
           <th scope="col">Joined</th>
@@ -145,6 +150,46 @@ export function MemberTable({
                 <span className="members-cell-email">{member.email}</span>
                 {!member.is_email_verified && (
                   <span className="members-cell-note">Email not verified</span>
+                )}
+              </td>
+
+              <td data-label="Department">
+                {canManageMembers && departments && departments.length > 0 && !removed ? (
+                  <select
+                    className="members-select"
+                    value={member.department_id ?? ''}
+                    disabled={isSaving}
+                    onChange={(e) =>
+                      onDepartmentChange?.(member, e.target.value ? e.target.value : null)
+                    }
+                    aria-label={`Department for ${name}`}
+                    style={{
+                      padding: '4px 8px',
+                      fontSize: '0.8125rem',
+                      borderRadius: '4px',
+                      border: '1px solid var(--border-subtle, #d2c8be)',
+                      background: 'var(--bg-surface, #fff)',
+                      maxWidth: '160px',
+                    }}
+                  >
+                    <option value="">Unassigned</option>
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: '0.8125rem',
+                      color: member.department_name
+                        ? 'inherit'
+                        : 'var(--text-secondary, #6b635b)',
+                    }}
+                  >
+                    {member.department_name || 'Unassigned'}
+                  </span>
                 )}
               </td>
 

@@ -187,19 +187,39 @@ def _to_version_response(v: DocumentVersion, is_current: bool = False) -> Docume
     )
 
 
-def _to_document_response(doc: Document) -> DocumentResponse:
-    """Transform Document ORM object into DocumentResponse schema."""
-    version_resp: DocumentVersionResponse | None = None
-    if doc.current_version is not None:
-        version_resp = _to_version_response(doc.current_version, is_current=True)
+def _to_document_response(doc: Document, for_privileged: bool = True) -> DocumentResponse:
+    """Transform Document ORM object into DocumentResponse schema.
+    
+    If for_privileged is False, publication boundaries are enforced:
+    draft/unapproved versions are masked, and the active published version
+    is returned as current.
+    """
+    published_ver = getattr(doc, "published_version", None) or getattr(doc, "active_knowledge_version", None)
 
-    pub_version_resp: DocumentVersionResponse | None = None
-    if getattr(doc, "published_version", None) is not None:
-        pub_version_resp = _to_version_response(doc.published_version, is_current=False)
+    if not for_privileged and published_ver is not None:
+        active_ver = published_ver
+        version_resp = _to_version_response(active_ver, is_current=True)
+        pub_version_resp = version_resp
+        act_version_resp = version_resp
+        current_version_id = active_ver.id
+        current_version_number = active_ver.version_number
+        approval_status = "published"
+    else:
+        version_resp = None
+        if doc.current_version is not None:
+            version_resp = _to_version_response(doc.current_version, is_current=True)
 
-    act_version_resp: DocumentVersionResponse | None = None
-    if getattr(doc, "active_knowledge_version", None) is not None:
-        act_version_resp = _to_version_response(doc.active_knowledge_version, is_current=False)
+        pub_version_resp = None
+        if getattr(doc, "published_version", None) is not None:
+            pub_version_resp = _to_version_response(doc.published_version, is_current=False)
+
+        act_version_resp = None
+        if getattr(doc, "active_knowledge_version", None) is not None:
+            act_version_resp = _to_version_response(doc.active_knowledge_version, is_current=False)
+
+        current_version_id = doc.current_version_id
+        current_version_number = doc.current_version_number
+        approval_status = getattr(doc, "approval_status", "draft") or "draft"
 
     return DocumentResponse(
         id=doc.id,
@@ -218,9 +238,9 @@ def _to_document_response(doc: Document) -> DocumentResponse:
         tags=doc.tags or [],
         language=doc.language or "en",
         status=doc.status.value if hasattr(doc.status, "value") else str(doc.status),
-        approval_status=getattr(doc, "approval_status", "draft") or "draft",
-        current_version_id=doc.current_version_id,
-        current_version_number=doc.current_version_number,
+        approval_status=approval_status,
+        current_version_id=current_version_id,
+        current_version_number=current_version_number,
         published_version_id=getattr(doc, "published_version_id", None),
         active_knowledge_version_id=getattr(doc, "active_knowledge_version_id", None),
         created_at=doc.created_at,
@@ -246,8 +266,12 @@ def list_documents(
     limit: int = 100,
     only_published: bool = True,
     uploader_id: uuid.UUID | None = None,
+    accessible_collection_ids: set[uuid.UUID] | None = None,
 ) -> DocumentListResponse:
     """List documents belonging to the specified organization."""
+    if accessible_collection_ids is not None and len(accessible_collection_ids) == 0:
+        return DocumentListResponse(documents=[], total=0)
+
     query = (
         select(Document)
         .where(Document.organization_id == organization_id)
@@ -259,6 +283,9 @@ def list_documents(
             joinedload(Document.created_by),
         )
     )
+
+    if accessible_collection_ids is not None:
+        query = query.where(Document.collection_id.in_(accessible_collection_ids))
 
     if only_published:
         query = query.where(
@@ -315,7 +342,7 @@ def list_documents(
     documents = db.scalars(query).all()
 
     return DocumentListResponse(
-        documents=[_to_document_response(doc) for doc in documents],
+        documents=[_to_document_response(doc, for_privileged=not only_published) for doc in documents],
         total=total,
     )
 
@@ -467,6 +494,22 @@ def create_document(
             detail="Failed to save document. File storage was compensated.",
         ) from e
 
+    from app.services.audit_service import record_audit_event, resolve_actor
+    actor_id, actor_name = resolve_actor(db, user_id, fallback_name="User")
+    record_audit_event(
+        db=db,
+        organization_id=organization_id,
+        actor_user_id=actor_id,
+        actor_name=actor_name,
+        action="document.uploaded",
+        resource_type="document",
+        resource_id=str(doc_id),
+        resource_name=display_name,
+        details=f"Uploaded document '{display_name}'.",
+        outcome="success",
+    )
+    db.commit()
+
     # Refresh document with eager loads
     refreshed = get_document(db, organization_id, doc_id)
     return _to_document_response(refreshed)
@@ -477,6 +520,7 @@ def update_document_metadata(
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
     update_data: DocumentMetadataUpdate,
+    current_user_id: uuid.UUID | None = None,
 ) -> DocumentResponse:
     """Update editable metadata of an active document."""
     doc = get_document(db, organization_id, document_id)
@@ -521,6 +565,20 @@ def update_document_metadata(
         doc.expiry = update_data.expiry
 
     doc.updated_at = func.now()
+    from app.services.audit_service import record_audit_event, resolve_actor
+    actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+    record_audit_event(
+        db=db,
+        organization_id=organization_id,
+        actor_user_id=actor_id,
+        actor_name=actor_name,
+        action="document.metadata_updated",
+        resource_type="document",
+        resource_id=str(doc.id),
+        resource_name=doc.name,
+        details=f"Updated metadata for document '{doc.name}'.",
+        outcome="success",
+    )
     db.commit()
 
     refreshed = get_document(db, organization_id, document_id)
@@ -653,6 +711,22 @@ def replace_document_content(
             detail="Failed to replace document content. Previous version preserved.",
         ) from e
 
+    from app.services.audit_service import record_audit_event, resolve_actor
+    actor_id, actor_name = resolve_actor(db, user_id, fallback_name="User")
+    record_audit_event(
+        db=db,
+        organization_id=organization_id,
+        actor_user_id=actor_id,
+        actor_name=actor_name,
+        action="document.content_replaced",
+        resource_type="document",
+        resource_id=str(document_id),
+        resource_name=doc.name,
+        details=f"Replaced content of document '{doc.name}' (v{new_version_num}).",
+        outcome="success",
+    )
+    db.commit()
+
     refreshed = get_document(db, organization_id, document_id)
     return _to_document_response(refreshed)
 
@@ -661,6 +735,7 @@ def archive_document(
     db: Session,
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
 ) -> DocumentResponse:
     """Archive a document."""
     doc = get_document(db, organization_id, document_id)
@@ -668,6 +743,20 @@ def archive_document(
     if doc.status != DocumentStatus.ARCHIVED:
         doc.status = DocumentStatus.ARCHIVED
         doc.updated_at = func.now()
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="document.archived",
+            resource_type="document",
+            resource_id=str(doc.id),
+            resource_name=doc.name,
+            details=f"Archived document '{doc.name}'.",
+            outcome="archived",
+        )
         db.commit()
 
     refreshed = get_document(db, organization_id, document_id)
@@ -678,6 +767,7 @@ def restore_document(
     db: Session,
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
 ) -> DocumentResponse:
     """Restore an archived document back to active status.
     
@@ -689,6 +779,20 @@ def restore_document(
     if doc.status != DocumentStatus.ACTIVE:
         doc.status = DocumentStatus.ACTIVE
         doc.updated_at = func.now()
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="document.restored",
+            resource_type="document",
+            resource_id=str(doc.id),
+            resource_name=doc.name,
+            details=f"Restored document '{doc.name}'.",
+            outcome="active",
+        )
         db.commit()
 
     refreshed = get_document(db, organization_id, document_id)
@@ -699,6 +803,7 @@ def delete_document(
     db: Session,
     organization_id: uuid.UUID,
     document_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
 ) -> bool:
     """Delete a document and clean up its associated version files from storage and vector index.
     
@@ -731,6 +836,20 @@ def delete_document(
 
     # 2. Delete database records
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="document.deleted",
+            resource_type="document",
+            resource_id=str(document_id),
+            resource_name=doc.name,
+            details=f"Deleted document '{doc.name}'.",
+            outcome="success",
+        )
         db.delete(doc)
         db.commit()
     except Exception as e:

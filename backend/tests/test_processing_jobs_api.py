@@ -253,6 +253,8 @@ class ProcessingJobsApiTests(OrganizationApiTestCase):
             json={"action": "approve", "comment": "Approved for processing pipeline"},
         )
         self.assertEqual(approve_res.status_code, 200, approve_res.text)
+        from app.services.processing_service import wait_for_all_processing_jobs
+        wait_for_all_processing_jobs()
         return approve_res.json()
 
     # -----------------------------------------------------------------------

@@ -94,6 +94,7 @@ def update_organization_profile(
     *,
     organization: Organization,
     fields_set: frozenset[str],
+    current_user_id: uuid.UUID | None = None,
     name: str | None = None,
     description: str | None = None,
     logo_url: str | None = None,
@@ -122,6 +123,20 @@ def update_organization_profile(
         organization.logo_url = logo_url
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization.id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="organization.profile_updated",
+            resource_type="organization",
+            resource_id=str(organization.id),
+            resource_name=organization.name,
+            details=f"Updated organization profile fields: {', '.join(sorted(fields_set))}.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -158,6 +173,7 @@ def update_organization_settings(
     *,
     organization: Organization,
     updates: dict,
+    current_user_id: uuid.UUID | None = None,
 ) -> dict:
     """Merge ``updates`` into the organization's current settings.
 
@@ -181,6 +197,20 @@ def update_organization_settings(
     organization.settings = current
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization.id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="organization.settings_updated",
+            resource_type="organization",
+            resource_id=str(organization.id),
+            resource_name=organization.name,
+            details=f"Updated organization settings keys: {', '.join(sorted(updates.keys()))}.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -219,6 +249,20 @@ def transition_organization_status(
         ):
             organization.status = requested_status
             try:
+                from app.services.audit_service import record_audit_event, resolve_actor
+                actor_id, actor_name = resolve_actor(db, membership.user_id, fallback_name="Owner")
+                record_audit_event(
+                    db=db,
+                    organization_id=organization.id,
+                    actor_user_id=actor_id,
+                    actor_name=actor_name,
+                    action="organization.status_changed",
+                    resource_type="organization",
+                    resource_id=str(organization.id),
+                    resource_name=organization.name,
+                    details=f"Changed organization status from '{current_status.value}' to '{requested_status.value}'.",
+                    outcome="success",
+                )
                 db.commit()
             except Exception:
                 db.rollback()
@@ -237,6 +281,20 @@ def transition_organization_status(
         if requested_status == OrganizationStatus.ACTIVE:
             organization.status = requested_status
             try:
+                from app.services.audit_service import record_audit_event, resolve_actor
+                actor_id, actor_name = resolve_actor(db, membership.user_id, fallback_name="Owner")
+                record_audit_event(
+                    db=db,
+                    organization_id=organization.id,
+                    actor_user_id=actor_id,
+                    actor_name=actor_name,
+                    action="organization.status_changed",
+                    resource_type="organization",
+                    resource_id=str(organization.id),
+                    resource_name=organization.name,
+                    details=f"Changed organization status from '{current_status.value}' to '{requested_status.value}'.",
+                    outcome="success",
+                )
                 db.commit()
             except Exception:
                 db.rollback()

@@ -25,7 +25,10 @@ is a security hole rather than a cosmetic bug:
 
 import unittest
 
-from members_test_support import OrganizationApiTestCase
+try:
+    from tests.members_test_support import OrganizationApiTestCase
+except ImportError:
+    from members_test_support import OrganizationApiTestCase
 
 from app.models.organization import OrganizationStatus
 from app.models.organization_membership import (
@@ -137,6 +140,9 @@ class MemberListTests(MemberTestCase):
                 "role_is_system",
                 "joined_at",
                 "is_email_verified",
+                "department_id",
+                "department_name",
+                "departments",
             },
         )
         self.assertEqual(payload["id"], str(member.id))
@@ -269,16 +275,20 @@ class MemberListTests(MemberTestCase):
         organization = self._create_organization("Acme")
         self._create_owner(organization)
 
-        viewer = self._create_user("viewer@example.com")
-        self._create_membership(
-            viewer,
+        restricted_role = self._create_custom_role(
             organization,
-            role_name="viewer",
-            permission_names=["organization.view"],
+            "Restricted",
+            ["organization.view"],
         )
+        restricted_user = self._create_user("restricted@example.com")
+        membership = self._create_membership(
+            restricted_user,
+            organization,
+        )
+        membership.organization_role_id = restricted_role.id
         self.db.commit()
 
-        self._authenticate(viewer)
+        self._authenticate(restricted_user)
 
         response = self.client.get(self._members_url(organization))
 
@@ -955,6 +965,55 @@ class MemberOwnershipTests(MemberTestCase):
 
         stored = self._reload_membership(owner_membership.id)
         self.assertEqual(stored.organization_role_id, admin_role.id)
+
+    def test_non_owner_manager_cannot_demote_owner_even_if_another_owner_exists(self) -> None:
+        organization = self._create_organization("Acme")
+        _, owner_membership = self._create_owner(organization)
+        self._make_second_owner(organization)
+        admin_role = self._ensure_system_role(organization, "admin")
+        manager = self._make_manager(organization)
+
+        self._authenticate(manager)
+
+        response = self.client.patch(
+            self._role_url(organization, owner_membership),
+            json={"role_id": str(admin_role.id)},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Only an organization owner", response.json()["detail"])
+
+    def test_non_owner_manager_cannot_suspend_owner_even_if_another_owner_exists(self) -> None:
+        organization = self._create_organization("Acme")
+        _, owner_membership = self._create_owner(organization)
+        self._make_second_owner(organization)
+        manager = self._make_manager(organization)
+
+        self._authenticate(manager)
+
+        response = self.client.patch(
+            self._status_url(organization, owner_membership),
+            json={"status": "suspended"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Only an organization owner", response.json()["detail"])
+
+    def test_non_owner_manager_cannot_remove_owner_even_if_another_owner_exists(self) -> None:
+        organization = self._create_organization("Acme")
+        _, owner_membership = self._create_owner(organization)
+        self._make_second_owner(organization)
+        manager = self._make_manager(organization)
+
+        self._authenticate(manager)
+
+        response = self.client.patch(
+            self._status_url(organization, owner_membership),
+            json={"status": "removed"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Only an organization owner", response.json()["detail"])
 
     def test_last_active_owner_cannot_be_suspended(self) -> None:
         organization = self._create_organization("Acme")

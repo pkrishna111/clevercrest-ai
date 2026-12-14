@@ -1,83 +1,177 @@
 import { Link } from 'react-router-dom'
+import { FileText, ArrowRight } from 'lucide-react'
 import { routePaths } from '../../../app/router/routes'
 import type { ApprovalQueueItem } from '../approvalQueueApi'
-import { StatusChip } from '../../../components/ui/StatusChip'
+import { StatusChip, Badge, Avatar, Button, DataTable, type ColumnDef } from '../../../components/ui'
 
 export interface ApprovalQueueTableProps {
   items: readonly ApprovalQueueItem[]
+  isLoading?: boolean
+  emptyState?: React.ReactNode
 }
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+  } catch {
+    return iso
+  }
 }
 
-function collectionDetailPath(collectionId: string): string {
-  return `${routePaths.collections}/${collectionId}`
-}
+export function ApprovalQueueTable({ items, isLoading = false, emptyState }: ApprovalQueueTableProps) {
+  const columns: ColumnDef<ApprovalQueueItem>[] = [
+    {
+      key: 'document',
+      header: 'Document',
+      cell: (row) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '2rem',
+              height: '2rem',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--color-surface-secondary)',
+              color: 'var(--color-brand)',
+              flexShrink: 0,
+            }}
+            aria-hidden="true"
+          >
+            <FileText size={16} />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <Link
+              to={`${routePaths.approvalQueue}/${row.documentId}${row.versionId ? `?version_id=${row.versionId}` : ''}`}
+              style={{
+                fontWeight: 600,
+                color: 'var(--color-ink)',
+                textDecoration: 'none',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                maxWidth: '18rem',
+              }}
+              className="cc-doc-link"
+              title={row.documentName}
+            >
+              {row.documentName}
+            </Link>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', marginTop: '2px' }}>
+              <Badge tone="neutral" size="sm" variant="subtle">
+                {row.fileType}
+              </Badge>
+              <Badge tone="brand" size="sm" variant="outline">
+                {row.version}
+              </Badge>
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'collection',
+      header: 'Collection',
+      cell: (row) => (
+        <Link
+          to={`${routePaths.collections}/${row.collectionId}`}
+          style={{
+            color: 'var(--color-brand-strong)',
+            textDecoration: 'none',
+            fontWeight: 500,
+          }}
+          className="cc-doc-link"
+        >
+          {row.collectionName}
+        </Link>
+      ),
+    },
+    {
+      key: 'uploader',
+      header: 'Submitted By',
+      cell: (row) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <Avatar name={row.uploaderName} size="xs" />
+          <span style={{ fontSize: 'var(--font-size-body)', color: 'var(--color-ink)', fontWeight: 500 }}>
+            {row.uploaderName}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'submitted',
+      header: 'Submitted Date',
+      cell: (row) => (
+        <span style={{ fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+          {formatDate(row.submittedAt)}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Review Status',
+      cell: (row) => <StatusChip status={row.status} />,
+    },
+    {
+      key: 'reviewer',
+      header: 'Reviewer',
+      cell: (row) => (
+        <span
+          style={{
+            fontSize: 'var(--font-size-metadata)',
+            color: row.reviewerName ? 'var(--color-ink)' : 'var(--color-muted)',
+            fontStyle: row.reviewerName ? 'normal' : 'italic',
+          }}
+        >
+          {row.reviewerName || 'Unassigned'}
+        </span>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Action',
+      align: 'right',
+      cell: (row) => {
+        const actionLabel =
+          row.status === 'submitted' || row.status === 'under_review'
+            ? 'Review'
+            : row.status === 'approved'
+              ? 'Inspect & Publish'
+              : row.status === 'revision_requested'
+                ? 'View Revisions'
+                : 'View Decision'
 
-function reviewPath(documentId: string): string {
-  return `${routePaths.approvalQueue}/${documentId}`
-}
+        return (
+          <Link
+            to={`${routePaths.approvalQueue}/${row.documentId}${row.versionId ? `?version_id=${row.versionId}` : ''}`}
+            style={{ textDecoration: 'none' }}
+          >
+            <Button
+              variant={row.status === 'submitted' || row.status === 'under_review' ? 'primary' : 'secondary'}
+              size="sm"
+              iconRight={<ArrowRight size={13} />}
+            >
+              {actionLabel}
+            </Button>
+          </Link>
+        )
+      },
+    },
+  ]
 
-/** Editorial data table (§12) with the approval columns DESIGN.md §21 lists. */
-export function ApprovalQueueTable({ items }: ApprovalQueueTableProps) {
   return (
-    <table className="approval-queue-table" aria-label="Documents awaiting approval">
-      <thead>
-        <tr>
-          <th scope="col">Document</th>
-          <th scope="col">File type</th>
-          <th scope="col">Uploader</th>
-          <th scope="col">Collection</th>
-          <th scope="col">Submitted</th>
-          <th scope="col">Status</th>
-          <th scope="col">Action</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((item) => (
-          <tr key={item.documentId}>
-            <td className="approval-queue-cell-name" data-label="Document">
-              {item.documentName}
-            </td>
-            <td className="approval-queue-cell-type" data-label="File type">
-              {item.fileType}
-            </td>
-            <td data-label="Uploader">{item.uploaderName}</td>
-            <td data-label="Collection">
-              <Link
-                className="approval-queue-collection-link"
-                to={collectionDetailPath(item.collectionId)}
-              >
-                {item.collectionName}
-              </Link>
-            </td>
-            <td data-label="Submitted">{formatDate(item.submittedAt)}</td>
-            <td data-label="Status">
-              <StatusChip status={item.status} />
-            </td>
-            <td data-label="Action">
-              <Link
-                className="approval-queue-review-link"
-                to={reviewPath(item.documentId)}
-                aria-label={`Action for ${item.documentName}`}
-              >
-                {item.status === 'submitted' || item.status === 'under_review'
-                  ? 'Review →'
-                  : item.status === 'approved'
-                    ? 'Inspect / Publish →'
-                    : item.status === 'revision_requested'
-                      ? 'View Revisions →'
-                      : 'View Decision →'}
-              </Link>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <DataTable<ApprovalQueueItem>
+      columns={columns}
+      data={items as ApprovalQueueItem[]}
+      keyExtractor={(item) => `${item.documentId}-${item.versionId || item.version}`}
+      isLoading={isLoading}
+      emptyState={emptyState}
+      ariaLabel="Documents in governance approval queue"
+    />
   )
 }

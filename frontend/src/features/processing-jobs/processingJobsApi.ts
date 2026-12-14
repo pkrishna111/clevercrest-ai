@@ -278,6 +278,7 @@ function mapApiJob(raw: Record<string, unknown>): ProcessingJob {
 export async function getProcessingJobs(
   statusFilter?: string,
   preferredOrgId?: string,
+  limit: number = 100,
 ): Promise<GetProcessingJobsResult> {
   try {
     const orgId = await resolveTenantId(preferredOrgId)
@@ -285,7 +286,7 @@ export async function getProcessingJobs(
       return { kind: 'unauthenticated', message: 'No active organization found.' }
     }
 
-    let url = `${apiBaseUrl}/organizations/${orgId}/processing-jobs?limit=100`
+    let url = `${apiBaseUrl}/organizations/${orgId}/processing-jobs?limit=${limit}`
     if (statusFilter && statusFilter !== 'all') {
       url += `&status=${encodeURIComponent(statusFilter)}`
     }

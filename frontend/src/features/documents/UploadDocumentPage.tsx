@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ArrowLeft, CheckCircle2, AlertTriangle, FileText, FolderKanban } from 'lucide-react'
 import { getCollections } from '../../app/collections/collectionsApi'
 import type { CollectionSummary } from '../../app/collections/collectionsApi'
 import { routePaths } from '../../app/router/routes'
@@ -21,10 +22,15 @@ import {
   getRole,
   resolveActiveOrganization,
 } from '../roles-permissions/rolesPermissionsApi'
+import { PageContainer } from '../../components/ui/PageContainer'
+import { PageHeader } from '../../components/ui/PageHeader'
 import { StatusChip } from '../../components/ui/StatusChip'
+import { Card } from '../../components/ui/Card'
+import { Button } from '../../components/ui/Button'
 import { FileSelection } from './components/FileSelection'
 import { UploadDropzone } from './components/UploadDropzone'
 import { UploadLifecycle } from './components/UploadLifecycle'
+import { useToast } from '../../components/ui/useToast'
 
 type CollectionsState =
   | { kind: 'loading' }
@@ -68,6 +74,7 @@ function describeSubmitFailure(result: SubmitDocumentUploadResult): string {
 }
 
 export function UploadDocumentPage() {
+  const toast = useToast()
   const [activeOrg, setActiveOrg] = useState<{
     id: string
     name: string
@@ -124,7 +131,6 @@ export function UploadDocumentPage() {
         canManage,
       })
 
-      // Fetch collections for this specific active organization only
       const result = await getCollections(org.id)
       if (cancelled) return
       if (result.kind === 'success') {
@@ -231,12 +237,12 @@ export function UploadDocumentPage() {
     const result = await submitDocumentUpload(draft, collectionName, actualFile, activeOrg?.id)
 
     if (result.kind === 'success') {
+      toast.success(`Document "${result.document.name}" uploaded successfully.`)
       setSubmitState({
         kind: 'success',
         document: result.document,
         collectionName: result.collectionName,
       })
-      // Clear form inputs
       setDraft(EMPTY_DRAFT)
       setActualFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -244,6 +250,7 @@ export function UploadDocumentPage() {
     }
 
     if (result.kind === 'simulated') {
+      toast.info('Document upload simulated.')
       setSubmitState({
         kind: 'simulated',
         receiptId: result.receiptId,
@@ -252,7 +259,9 @@ export function UploadDocumentPage() {
       return
     }
 
-    setSubmitState({ kind: 'failed', message: describeSubmitFailure(result) })
+    const failureMsg = describeSubmitFailure(result)
+    toast.error(failureMsg)
+    setSubmitState({ kind: 'failed', message: failureMsg })
   }
 
   const handleStartAnother = () => {
@@ -269,292 +278,77 @@ export function UploadDocumentPage() {
   const collectionIssue = visibleIssue('collection')
 
   return (
-    <section className="upload-page" aria-labelledby="upload-title">
-      <nav className="upload-back" aria-label="Breadcrumb">
-        <Link to={routePaths.documents}>← All documents</Link>
+    <PageContainer maxWidth="54rem">
+      <nav aria-label="Breadcrumb" style={{ marginBottom: 'var(--space-4)' }}>
+        <Link
+          to={routePaths.documents}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            color: 'var(--color-brand-strong)',
+            fontSize: 'var(--font-size-metadata)',
+            fontWeight: 600,
+            textDecoration: 'none',
+          }}
+        >
+          <ArrowLeft size={16} />
+          <span>All documents</span>
+        </Link>
       </nav>
 
-      <header className="upload-header">
-        <div className="crest-divider" aria-hidden="true"><span /><span /></div>
-        <p className="eyebrow">
-          Knowledge {activeOrg ? `· ${activeOrg.name}` : ''}
-        </p>
-        <h1 className="upload-title" id="upload-title">Add knowledge</h1>
-        <p className="upload-subheading">
-          Adding a document is a controlled intake step. Choose the knowledge shelf
-          the document belongs to in <strong>{activeOrg?.name || 'your organization'}</strong>,
-          fill in metadata, and submit it for persistent storage.
-        </p>
-      </header>
+      <PageHeader
+        title="Add knowledge"
+        contextPill={activeOrg ? `Knowledge · ${activeOrg.name}` : 'Knowledge Intake'}
+        description={`Controlled knowledge intake for ${activeOrg?.name || 'your organization'}. Select an asset file, assign it to a designated shelf, and submit for persistent storage and verification.`}
+      />
 
       {activeOrg && !activeOrg.canManage && (
-        <div className="collections-notice collections-notice-error" role="alert" style={{ marginBottom: '1.5rem' }}>
-          <p className="eyebrow">Permission restricted</p>
-          <p>
-            You are acting with role <strong>{activeOrg.roleName}</strong> in <strong>{activeOrg.name}</strong>,
-            which does not grant document upload permissions (<code>documents.upload</code> or <code>documents.manage</code>).
-            Uploading is restricted to authorized roles.
-          </p>
-        </div>
+        <Card
+          variant="default"
+          style={{
+            marginBottom: 'var(--space-5)',
+            borderLeft: '4px solid var(--color-warning, #d97706)',
+            background: 'color-mix(in srgb, var(--color-warning, #d97706) 8%, var(--color-surface))',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-3)' }}>
+            <AlertTriangle size={20} style={{ color: 'var(--color-warning, #d97706)', flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              <p style={{ fontWeight: 600, margin: '0 0 var(--space-1)', color: 'var(--color-ink)' }}>
+                Permission restricted
+              </p>
+              <p style={{ margin: 0, color: 'var(--color-muted)', fontSize: 'var(--font-size-metadata)' }}>
+                You are acting with role <strong>{activeOrg.roleName}</strong> in <strong>{activeOrg.name}</strong>, which does not grant document upload permissions (<code>documents.upload</code> or <code>documents.manage</code>). Uploading is disabled.
+              </p>
+            </div>
+          </div>
+        </Card>
       )}
 
-      <UploadLifecycle note={LIFECYCLE_NOTE} />
-
-      <form className="foundation-card upload-form" noValidate onSubmit={handleSubmit}>
-        {collectionsState.kind === 'loading' && (
-          <p className="upload-form-state" role="status" aria-live="polite">
-            Loading collections for {activeOrg?.name || 'organization'}…
-          </p>
-        )}
-
-        {collectionsState.kind === 'error' && (
-          <div className="upload-form-state upload-form-state-error" role="alert" aria-live="assertive">
-            <p className="eyebrow">Unavailable</p>
-            <p>Collections could not be loaded, so a shelf cannot be chosen yet. Return shortly or sign out if the issue continues.</p>
-          </div>
-        )}
-
-        {/* Section 01: File Intake */}
-        <div className="upload-form-section">
-          <div className="upload-form-section-head">
-            <span className="card-index">01</span>
-            <span className="eyebrow">Document file *</span>
-          </div>
-
-          <UploadDropzone
-            inputRef={fileInputRef}
-            hasFile={draft.file !== null}
-            isInvalid={Boolean(fileIssue) || Boolean(localNotice)}
-            formatsLabel={supportedUploadFormatsLabel}
-            onSelect={handleSelectFile}
-            onMultipleFiles={() =>
-              setLocalNotice('Add one document at a time. Choose a single file.')
-            }
-          />
-
-          {localNotice && (
-            <p className="upload-field-error" role="alert">{localNotice}</p>
-          )}
-
-          {fileIssue && (
-            <p className="upload-field-error" id="upload-file-error">{fileIssue}</p>
-          )}
-
-          {draft.file && (
-            <FileSelection
-              file={draft.file}
-              onRemove={handleRemoveFile}
-              onReplace={handleReplaceFile}
-            />
-          )}
-        </div>
-
-        {/* Section 02: Knowledge Shelf / Collection */}
-        <div className="upload-form-section">
-          <div className="upload-form-section-head">
-            <span className="card-index">02</span>
-            <span className="eyebrow">Knowledge shelf *</span>
-          </div>
-
-          <div className="upload-field">
-            <label className="upload-label" htmlFor="upload-collection">
-              Target collection <span className="upload-optional">(in {activeOrg?.name || 'active organization'})</span>
-            </label>
-            <select
-              ref={collectionSelectRef}
-              id="upload-collection"
-              className="upload-select"
-              value={draft.collectionId}
-              onChange={(event) => {
-                setLocalNotice(null)
-                setDraft((previous) => ({
-                  ...previous,
-                  collectionId: event.target.value,
-                }))
-                markTouched('collection')
-              }}
-              onBlur={() => markTouched('collection')}
-              disabled={collectionsState.kind !== 'success' || (activeOrg !== null && !activeOrg.canManage)}
-              required
-              aria-invalid={Boolean(collectionIssue)}
-              aria-describedby={
-                collectionIssue
-                  ? 'upload-collection-error upload-collection-hint'
-                  : 'upload-collection-hint'
-              }
-            >
-              <option value="">Select a collection…</option>
-              {collections.map((collection) => (
-                <option key={collection.id} value={collection.id}>
-                  {collection.name}
-                </option>
-              ))}
-            </select>
-            <p className="upload-hint" id="upload-collection-hint">
-              A collection groups related knowledge within this organization.
-            </p>
-            {collectionIssue && (
-              <p className="upload-field-error" id="upload-collection-error">{collectionIssue}</p>
-            )}
-          </div>
-        </div>
-
-        {/* Section 03: Metadata & Governance */}
-        <div className="upload-form-section">
-          <div className="upload-form-section-head">
-            <span className="card-index">03</span>
-            <span className="eyebrow">Document metadata</span>
-          </div>
-
-          {/* Custom display name */}
-          <div className="upload-field">
-            <label className="upload-label" htmlFor="upload-name">
-              Display name <span className="upload-optional">(optional, defaults to filename)</span>
-            </label>
-            <input
-              type="text"
-              id="upload-name"
-              className="upload-input"
-              value={draft.name}
-              onChange={(event) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  name: event.target.value,
-                }))
-              }
-              maxLength={255}
-              placeholder="e.g. Q3 Comprehensive Financial Review"
-              disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
-            />
-          </div>
-
-          {/* Description */}
-          <div className="upload-field">
-            <label className="upload-label" htmlFor="upload-description">
-              Description <span className="upload-optional">(optional)</span>
-            </label>
-            <textarea
-              id="upload-description"
-              className="upload-textarea"
-              value={draft.description}
-              onChange={(event) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  description: event.target.value,
-                }))
-              }
-              maxLength={MAX_DESCRIPTION_LENGTH}
-              rows={3}
-              placeholder="Briefly describe what this document contains and who should rely on it."
-              aria-describedby="upload-description-hint"
-              disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
-            />
-            <p className="upload-hint" id="upload-description-hint">
-              A short description helps members understand the purpose and scope of this asset.
-            </p>
-          </div>
-
-          {/* Tags */}
-          <div className="upload-field">
-            <label className="upload-label" htmlFor="upload-tags">
-              Tags <span className="upload-optional">(optional, comma-separated)</span>
-            </label>
-            <input
-              type="text"
-              id="upload-tags"
-              className="upload-input"
-              value={draft.tags}
-              onChange={(event) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  tags: event.target.value,
-                }))
-              }
-              placeholder="e.g. finance, quarterly, audit"
-              disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
-            />
-          </div>
-
-          {/* Language & Expiry grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-4)' }}>
-            <div className="upload-field">
-              <label className="upload-label" htmlFor="upload-language">
-                Language <span className="upload-optional">(code)</span>
-              </label>
-              <input
-                type="text"
-                id="upload-language"
-                className="upload-input"
-                value={draft.language}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    language: event.target.value,
-                  }))
-                }
-                maxLength={10}
-                placeholder="en"
-                disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
-              />
-            </div>
-
-            <div className="upload-field">
-              <label className="upload-label" htmlFor="upload-expiry">
-                Expiry date <span className="upload-optional">(optional)</span>
-              </label>
-              <input
-                type="date"
-                id="upload-expiry"
-                className="upload-input"
-                value={draft.expiry}
-                onChange={(event) =>
-                  setDraft((previous) => ({
-                    ...previous,
-                    expiry: event.target.value,
-                  }))
-                }
-                disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Form Actions */}
-        <div className="upload-form-actions">
-          <button
-            type="submit"
-            className="upload-button-primary"
-            disabled={isBlocked}
-          >
-            {isSubmitting ? 'Uploading document…' : 'Upload document'}
-          </button>
-          <p className="upload-submit-note">
-            {isBlocked
-              ? activeOrg && !activeOrg.canManage
-                ? 'Your role does not allow uploading documents.'
-                : 'Choose a supported document and target collection to continue.'
-              : 'Uploads are validated for integrity and stored in isolated organization storage.'}
-          </p>
-        </div>
-      </form>
-
-      {/* Success Notification Card */}
+      {/* Success Notification View */}
       {submitState.kind === 'success' && (
-        <div className="foundation-card upload-simulation" role="status" aria-live="polite">
-          <div className="upload-simulation-head">
-            <p className="eyebrow">Persisted to Storage</p>
-            <StatusChip
-              status="approved"
-              label="Active"
-              ariaLabel="Active document"
-            />
+        <Card
+          variant="elevated"
+          style={{
+            marginBottom: 'var(--space-6)',
+            borderLeft: '4px solid var(--color-success, #16a34a)',
+            padding: 'var(--space-6)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-3)' }}>
+            <CheckCircle2 size={24} style={{ color: 'var(--color-success, #16a34a)' }} />
+            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>Document uploaded successfully</h2>
+            <span style={{ marginLeft: 'auto' }}>
+              <StatusChip status="approved" label="Active" />
+            </span>
           </div>
-          <h2 className="upload-simulation-title">Document uploaded successfully</h2>
-          <p className="upload-simulation-text">
-            Your document has been verified, stored in the organization document repository,
-            and registered under <strong>{submitState.collectionName}</strong>.
+
+          <p style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-body)', marginBottom: 'var(--space-4)' }}>
+            Your document has been verified, stored in the organization document repository, and registered under <strong>{submitState.collectionName}</strong>.
           </p>
-          <dl className="upload-simulation-summary">
+
+          <dl className="upload-simulation-summary" style={{ margin: 'var(--space-4) 0', padding: 'var(--space-4) 0', borderTop: '1px solid var(--color-border)', borderBottom: '1px solid var(--color-border)' }}>
             <div className="upload-simulation-row">
               <dt>Document</dt>
               <dd>{submitState.document.name}</dd>
@@ -572,33 +366,286 @@ export function UploadDocumentPage() {
               <dd>{submitState.document.file_type.toUpperCase()}</dd>
             </div>
           </dl>
-          <div className="upload-simulation-actions">
-            <Link className="upload-button-primary" to={`/app/documents/${submitState.document.id}`}>
-              View details
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+            <Link to={`/app/documents/${submitState.document.id}`}>
+              <Button variant="primary" iconLeft={<FileText size={16} />}>
+                View document details
+              </Button>
             </Link>
-            <button type="button" className="upload-button-secondary" onClick={handleStartAnother}>
-              Upload another
-            </button>
-            <Link className="upload-simulation-link" to={routePaths.documents}>
+            <Button variant="secondary" onClick={handleStartAnother}>
+              Upload another document
+            </Button>
+            <Link
+              to={routePaths.documents}
+              style={{
+                marginLeft: 'auto',
+                color: 'var(--color-brand-strong)',
+                fontSize: 'var(--font-size-metadata)',
+                fontWeight: 600,
+                textDecoration: 'none',
+              }}
+            >
               Back to Documents
             </Link>
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* Failure Notification Card */}
-      {submitState.kind === 'failed' && (
-        <div
-          className="collections-notice collections-notice-error"
-          role="alert"
-          aria-live="assertive"
-          style={{ marginTop: '1.5rem' }}
-        >
-          <p className="eyebrow">Upload failed</p>
-          <p>{submitState.message}</p>
+      {/* Upload lifecycle info banner */}
+      <UploadLifecycle note={LIFECYCLE_NOTE} />
+
+      {/* Main Intake Form */}
+      <form noValidate onSubmit={handleSubmit} style={{ marginTop: 'var(--space-6)' }}>
+        <div style={{ display: 'grid', gap: 'var(--space-6)' }}>
+          {/* Section 01: File Intake */}
+          <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+              <span className="card-index" style={{ fontWeight: 700, color: 'var(--color-brand)' }}>01</span>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                  Document file <span style={{ color: 'var(--color-clay)' }}>*</span>
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                  Select a document from your computer. Accepted formats: PDF, DOCX, XLSX, PPTX, Images.
+                </p>
+              </div>
+            </div>
+
+            <UploadDropzone
+              inputRef={fileInputRef}
+              hasFile={draft.file !== null}
+              isInvalid={Boolean(fileIssue) || Boolean(localNotice)}
+              formatsLabel={supportedUploadFormatsLabel}
+              onSelect={handleSelectFile}
+              onMultipleFiles={() =>
+                setLocalNotice('Add one document at a time. Choose a single file.')
+              }
+            />
+
+            {localNotice && (
+              <p className="upload-field-error" role="alert" style={{ marginTop: 'var(--space-2)' }}>
+                {localNotice}
+              </p>
+            )}
+
+            {fileIssue && (
+              <p className="upload-field-error" id="upload-file-error" style={{ marginTop: 'var(--space-2)' }}>
+                {fileIssue}
+              </p>
+            )}
+
+            {draft.file && (
+              <div style={{ marginTop: 'var(--space-4)' }}>
+                <FileSelection
+                  file={draft.file}
+                  onRemove={handleRemoveFile}
+                  onReplace={handleReplaceFile}
+                />
+              </div>
+            )}
+          </Card>
+
+          {/* Section 02: Knowledge Shelf / Collection */}
+          <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+              <span className="card-index" style={{ fontWeight: 700, color: 'var(--color-brand)' }}>02</span>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                  Knowledge shelf <span style={{ color: 'var(--color-clay)' }}>*</span>
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                  Select the target collection in {activeOrg?.name || 'your organization'}.
+                </p>
+              </div>
+            </div>
+
+            <div className="upload-field">
+              <label className="upload-label" htmlFor="upload-collection">
+                Target collection
+              </label>
+              <select
+                ref={collectionSelectRef}
+                id="upload-collection"
+                className="upload-select"
+                value={draft.collectionId}
+                onChange={(event) => {
+                  setLocalNotice(null)
+                  setDraft((previous) => ({
+                    ...previous,
+                    collectionId: event.target.value,
+                  }))
+                  markTouched('collection')
+                }}
+                onBlur={() => markTouched('collection')}
+                disabled={collectionsState.kind !== 'success' || (activeOrg !== null && !activeOrg.canManage)}
+                required
+                aria-invalid={Boolean(collectionIssue)}
+                aria-describedby={
+                  collectionIssue
+                    ? 'upload-collection-error upload-collection-hint'
+                    : 'upload-collection-hint'
+                }
+              >
+                <option value="">Select a collection…</option>
+                {collections.map((collection) => (
+                  <option key={collection.id} value={collection.id}>
+                    {collection.name}
+                  </option>
+                ))}
+              </select>
+              {collectionIssue && (
+                <p className="upload-field-error" id="upload-collection-error">
+                  {collectionIssue}
+                </p>
+              )}
+            </div>
+          </Card>
+
+          {/* Section 03: Metadata & Tags */}
+          <Card variant="default" style={{ padding: 'var(--space-5)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+              <span className="card-index" style={{ fontWeight: 700, color: 'var(--color-brand)' }}>03</span>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--color-ink)' }}>
+                  Document metadata & governance
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 'var(--font-size-metadata)', color: 'var(--color-muted)' }}>
+                  Optional descriptive tags and parameters for cataloging and search.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
+              <div className="upload-field">
+                <label className="upload-label" htmlFor="upload-name">
+                  Display name <span className="upload-optional">(optional, defaults to file name)</span>
+                </label>
+                <input
+                  type="text"
+                  id="upload-name"
+                  className="upload-input"
+                  value={draft.name}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      name: event.target.value,
+                    }))
+                  }
+                  maxLength={255}
+                  placeholder="e.g. Q3 Financial Review and Projections"
+                  disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
+                />
+              </div>
+
+              <div className="upload-field">
+                <label className="upload-label" htmlFor="upload-description">
+                  Description <span className="upload-optional">(optional)</span>
+                </label>
+                <textarea
+                  id="upload-description"
+                  className="upload-textarea"
+                  value={draft.description}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      description: event.target.value,
+                    }))
+                  }
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  rows={3}
+                  placeholder="Briefly describe what this document contains and who should rely on it."
+                  disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
+                />
+              </div>
+
+              <div className="upload-field">
+                <label className="upload-label" htmlFor="upload-tags">
+                  Tags <span className="upload-optional">(optional, comma-separated)</span>
+                </label>
+                <input
+                  type="text"
+                  id="upload-tags"
+                  className="upload-input"
+                  value={draft.tags}
+                  onChange={(event) =>
+                    setDraft((previous) => ({
+                      ...previous,
+                      tags: event.target.value,
+                    }))
+                  }
+                  placeholder="finance, quarterly, audit"
+                  disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))', gap: 'var(--space-4)' }}>
+                <div className="upload-field">
+                  <label className="upload-label" htmlFor="upload-language">
+                    Language code
+                  </label>
+                  <input
+                    type="text"
+                    id="upload-language"
+                    className="upload-input"
+                    value={draft.language}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        language: event.target.value,
+                      }))
+                    }
+                    maxLength={10}
+                    placeholder="en"
+                    disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
+                  />
+                </div>
+
+                <div className="upload-field">
+                  <label className="upload-label" htmlFor="upload-expiry">
+                    Expiry date <span className="upload-optional">(optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    id="upload-expiry"
+                    className="upload-input"
+                    value={draft.expiry}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        expiry: event.target.value,
+                      }))
+                    }
+                    disabled={isSubmitting || (activeOrg !== null && !activeOrg.canManage)}
+                  />
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {/* Form Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-4)', flexWrap: 'wrap', paddingTop: 'var(--space-2)' }}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isBlocked}
+              isLoading={isSubmitting}
+              iconLeft={<FolderKanban size={16} />}
+            >
+              {isSubmitting ? 'Uploading document…' : 'Upload document'}
+            </Button>
+
+            <span style={{ color: 'var(--color-muted)', fontSize: 'var(--font-size-metadata)' }}>
+              {isBlocked
+                ? activeOrg && !activeOrg.canManage
+                  ? 'Your role does not allow uploading documents.'
+                  : 'Choose a supported document and target collection to continue.'
+                : 'Uploads are validated for integrity and stored in isolated organization storage.'}
+            </span>
+          </div>
         </div>
-      )}
-    </section>
+      </form>
+    </PageContainer>
   )
 }
 

@@ -18,6 +18,11 @@ from app.api.routes.processing_jobs import router as processing_jobs_router
 from app.api.routes.rag import router as rag_router
 from app.api.routes.retrieval import router as retrieval_router
 from app.api.routes.roles import router as roles_router
+from app.api.routes.access_requests import router as access_requests_router
+from app.api.routes.audit_logs import router as audit_logs_router
+from app.api.routes.notifications import router as notifications_router
+from app.api.routes.search import router as search_router
+from app.api.routes.dashboard import router as dashboard_router
 from app.core.config import settings
 from app.db.session import engine
 
@@ -54,6 +59,11 @@ app.include_router(approvals_router)
 app.include_router(processing_jobs_router)
 app.include_router(retrieval_router)
 app.include_router(rag_router)
+app.include_router(access_requests_router)
+app.include_router(audit_logs_router)
+app.include_router(notifications_router)
+app.include_router(search_router)
+app.include_router(dashboard_router)
 
 
 

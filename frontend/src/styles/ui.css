@@ -4,6 +4,7 @@
 .status-chip-pending,.status-chip-submitted{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 14%,transparent);border-color:color-mix(in srgb,var(--color-clay) 30%,transparent)}
 .status-chip-revision_requested{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 18%,transparent);border-color:color-mix(in srgb,var(--color-clay) 36%,transparent)}
 .status-chip-rejected,.status-chip-failed{color:var(--color-critical);background:color-mix(in srgb,var(--color-critical) 14%,transparent);border-color:color-mix(in srgb,var(--color-critical) 30%,transparent)}
+.status-chip-revoked{color:var(--color-clay);background:color-mix(in srgb,var(--color-clay) 14%,transparent);border-color:color-mix(in srgb,var(--color-clay) 30%,transparent)}
 .status-chip-draft{color:var(--color-muted);background:var(--color-surface-muted);border-color:var(--color-border)}
 
 .stat-card{display:flex;flex-direction:column;gap:var(--space-2)}

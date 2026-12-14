@@ -946,6 +946,64 @@ class TestChatOrchestration(OrganizationApiTestCase):
         self.assertIn("user", message_roles)
         self.assertIn("assistant", message_roles)
 
+    # -------------------------------------------------------------------------
+    # 13. Automatic Conversation Naming & Manual Title Preservation
+    # -------------------------------------------------------------------------
+
+    def test_auto_title_generation_on_first_turn(self):
+        """Conversations with default title 'New Conversation' are auto-named after the first turn."""
+        self._authenticate(self.user_1)
+        res_conv = self.client.post(
+            f"/organizations/{self.org_a.id}/conversations",
+            json={},
+        )
+        self.assertEqual(res_conv.status_code, 201)
+        conv_id = uuid.UUID(res_conv.json()["id"])
+        self.assertEqual(res_conv.json()["title"], "New Conversation")
+
+        res = self.client.post(
+            f"/organizations/{self.org_a.id}/conversations/{conv_id}/chat",
+            json={"message": "What is the document revision retention period?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertIsNotNone(data["conversation_title"])
+        self.assertNotEqual(data["conversation_title"], "New Conversation")
+
+        # Verify persisted in database
+        db = TestSessionLocal()
+        try:
+            reloaded = db.get(Conversation, conv_id)
+            self.assertEqual(reloaded.title, data["conversation_title"])
+        finally:
+            db.close()
+
+    def test_manual_conversation_title_not_overwritten_by_auto_naming(self):
+        """Conversations manually renamed by the user are never overwritten by auto-naming."""
+        self._authenticate(self.user_1)
+        res_conv = self.client.post(
+            f"/organizations/{self.org_a.id}/conversations",
+            json={"title": "Quarterly Financial Audit Plan"},
+        )
+        self.assertEqual(res_conv.status_code, 201)
+        conv_id = uuid.UUID(res_conv.json()["id"])
+
+        res = self.client.post(
+            f"/organizations/{self.org_a.id}/conversations/{conv_id}/chat",
+            json={"message": "What are the compliance deadlines for tax filing?"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        # Title must stay exactly as customized by user
+        self.assertEqual(data["conversation_title"], "Quarterly Financial Audit Plan")
+
+        db = TestSessionLocal()
+        try:
+            reloaded = db.get(Conversation, conv_id)
+            self.assertEqual(reloaded.title, "Quarterly Financial Audit Plan")
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

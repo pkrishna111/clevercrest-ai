@@ -173,12 +173,12 @@ class DepartmentsApiTests(OrganizationApiTestCase):
             json={"organization_membership_id": str(target_mem.id)},
         )
         self.assertEqual(resp.status_code, 201)
-        self.assertEqual(resp.json()["department"]["member_count"], 1)
+        self.assertEqual(resp.json()["department"]["member_count"], 2)
 
         # 6. List members
         resp = self.client.get(f"/organizations/{org.id}/departments/{dept_id}/members")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(len(resp.json()["members"]), 1)
+        self.assertEqual(len(resp.json()["members"]), 2)
 
         # 7. Remove member
         resp = self.client.delete(
@@ -302,6 +302,7 @@ class DepartmentsApiTests(OrganizationApiTestCase):
         )
         self.db.add(mem)
         dept = self._create_department(org, "Audit Dept")
+        self._create_department_membership(dept, mem)
         self.db.commit()
 
         self._authenticate(user)
@@ -563,7 +564,7 @@ class DepartmentsApiTests(OrganizationApiTestCase):
         self.assertEqual(data["name"], "Engineering")
         self.assertEqual(data["description"], "Building product")
         self.assertEqual(data["status"], "active")
-        self.assertEqual(data["member_count"], 0)
+        self.assertEqual(data["member_count"], 1)
 
         # 2. Create second department with null description
         resp2 = self.client.post(
@@ -583,7 +584,7 @@ class DepartmentsApiTests(OrganizationApiTestCase):
         resp_get = self.client.get(f"/organizations/{org.id}/departments/{dept_id}")
         self.assertEqual(resp_get.status_code, 200)
         self.assertEqual(resp_get.json()["id"], dept_id)
-        self.assertEqual(resp_get.json()["member_count"], 0)
+        self.assertEqual(resp_get.json()["member_count"], 1)
 
         # 5. Partial update: name only
         resp_up1 = self.client.patch(

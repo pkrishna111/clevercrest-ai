@@ -48,6 +48,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.tokens import generate_token, hash_token
+from app.models.department import Department, DepartmentMembership, DepartmentStatus
 from app.models.organization import Organization, OrganizationStatus
 from app.models.organization_invitation import (
     OrganizationInvitation,
@@ -88,6 +89,14 @@ class InvitationError(Exception):
 
 class InvitationRoleNotFoundError(InvitationError):
     """Raised when the invited role does not exist in the organization."""
+
+
+class InvitationDepartmentNotFoundError(InvitationError):
+    """Raised when the invited department does not exist in the organization."""
+
+
+class InvitationDepartmentInactiveError(InvitationError):
+    """Raised when the invited department is inactive."""
 
 
 class DuplicateInvitationError(InvitationError):
@@ -269,6 +278,7 @@ def create_invitation(
     actor_membership: OrganizationMembership,
     email: str,
     role_id: uuid.UUID,
+    department_id: uuid.UUID | None = None,
     expires_in_days: int | None = None,
 ) -> OrganizationInvitation:
     """Create an invitation and email its single-use acceptance link.
@@ -293,6 +303,22 @@ def create_invitation(
         raise OwnerRoleAssignmentForbiddenError(
             "Only an organization owner can invite somebody as an owner."
         )
+
+    if department_id is not None:
+        target_dept = db.scalar(
+            select(Department).where(
+                Department.id == department_id,
+                Department.organization_id == organization_id,
+            )
+        )
+        if target_dept is None:
+            raise InvitationDepartmentNotFoundError(
+                "Department not found in this organization."
+            )
+        if target_dept.status != DepartmentStatus.ACTIVE:
+            raise InvitationDepartmentInactiveError(
+                "Cannot assign member to an inactive department."
+            )
 
     now = _now()
 
@@ -321,12 +347,28 @@ def create_invitation(
         email=normalized_email,
         role=legacy_invitation_role_for(role),
         organization_role_id=role.id,
+        department_id=department_id,
         token_hash=hash_token(raw_token),
         expires_at=expires_at,
     )
 
     try:
         db.add(invitation)
+        db.flush()
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, actor_membership.user_id, fallback_name="Manager")
+        record_audit_event(
+            db=db,
+            organization_id=organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="invitation.created",
+            resource_type="invitation",
+            resource_id=str(invitation.id),
+            resource_name=invitation.email,
+            details=f"Invited '{invitation.email}' with role '{role.name}'.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -380,6 +422,7 @@ def revoke_invitation(
     *,
     organization_id: uuid.UUID,
     invitation_id: uuid.UUID,
+    current_user_id: uuid.UUID | None = None,
 ) -> OrganizationInvitation:
     """Revoke a pending invitation.
 
@@ -408,6 +451,20 @@ def revoke_invitation(
         invitation.revoked_at = _now()
 
         try:
+            from app.services.audit_service import record_audit_event, resolve_actor
+            actor_id, actor_name = resolve_actor(db, current_user_id, fallback_name="Manager")
+            record_audit_event(
+                db=db,
+                organization_id=organization_id,
+                actor_user_id=actor_id,
+                actor_name=actor_name,
+                action="invitation.revoked",
+                resource_type="invitation",
+                resource_id=str(invitation.id),
+                resource_name=invitation.email,
+                details=f"Revoked invitation for '{invitation.email}'.",
+                outcome="success",
+            )
             db.commit()
         except Exception:
             db.rollback()
@@ -458,7 +515,7 @@ def _fulfill_invitation(
     invitation: OrganizationInvitation,
     user: User,
 ) -> InvitationAcceptance:
-    """Validate role and organization, upsert membership, stamp accepted_at, and commit."""
+    """Validate role and organization, upsert membership, assign primary department if invited, stamp accepted_at, and commit."""
     role = db.scalar(
         select(OrganizationRole).where(
             OrganizationRole.id == invitation.organization_role_id,
@@ -502,9 +559,59 @@ def _fulfill_invitation(
         membership.role = members_service.legacy_role_for(role)
         membership.status = OrganizationMembershipStatus.ACTIVE
 
+    # Apply invited primary department if set and active
+    if invitation.department_id is not None:
+        target_dept = db.scalar(
+            select(Department).where(
+                Department.id == invitation.department_id,
+                Department.organization_id == invitation.organization_id,
+                Department.status == DepartmentStatus.ACTIVE,
+            )
+        )
+        if target_dept is not None:
+            db.flush()
+            existing_mems = db.scalars(
+                select(DepartmentMembership)
+                .join(Department, Department.id == DepartmentMembership.department_id)
+                .where(
+                    Department.organization_id == invitation.organization_id,
+                    DepartmentMembership.organization_membership_id == membership.id,
+                )
+            ).all()
+            target_dm = None
+            for dm in existing_mems:
+                if dm.department_id == target_dept.id:
+                    target_dm = dm
+                else:
+                    dm.is_primary = False
+            db.flush()
+            if target_dm is not None:
+                target_dm.is_primary = True
+            else:
+                new_dm = DepartmentMembership(
+                    department_id=target_dept.id,
+                    organization_membership_id=membership.id,
+                    is_primary=True,
+                )
+                db.add(new_dm)
+
     invitation.accepted_at = _now()
 
     try:
+        from app.services.audit_service import record_audit_event, resolve_actor
+        actor_id, actor_name = resolve_actor(db, user.id, fallback_name="User")
+        record_audit_event(
+            db=db,
+            organization_id=invitation.organization_id,
+            actor_user_id=actor_id,
+            actor_name=actor_name,
+            action="invitation.accepted",
+            resource_type="invitation",
+            resource_id=str(invitation.id),
+            resource_name=invitation.email,
+            details=f"User '{actor_name}' accepted invitation for '{invitation.email}' with role '{role.name}'.",
+            outcome="success",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -578,14 +685,15 @@ def accept_invitation_by_id(
 def get_pending_invitations_for_email(
     db: Session,
     email: str,
-) -> list[tuple[OrganizationInvitation, Organization, OrganizationRole, str | None]]:
+) -> list[tuple[OrganizationInvitation, Organization, OrganizationRole, str | None, str | None]]:
     """Return all pending, valid invitations addressed to a user's email."""
     normalized = normalize_email(email)
     rows = db.execute(
-        select(OrganizationInvitation, Organization, OrganizationRole, User.email)
+        select(OrganizationInvitation, Organization, OrganizationRole, User.email, Department.name)
         .join(Organization, Organization.id == OrganizationInvitation.organization_id)
         .join(OrganizationRole, OrganizationRole.id == OrganizationInvitation.organization_role_id)
         .outerjoin(User, User.id == OrganizationInvitation.invited_by_user_id)
+        .outerjoin(Department, Department.id == OrganizationInvitation.department_id)
         .where(
             OrganizationInvitation.email == normalized,
             OrganizationInvitation.accepted_at.is_(None),
@@ -596,4 +704,4 @@ def get_pending_invitations_for_email(
         .order_by(OrganizationInvitation.created_at.desc())
     ).all()
 
-    return [(inv, org, role, inviter_email) for inv, org, role, inviter_email in rows]
+    return [(inv, org, role, inviter_email, dept_name) for inv, org, role, inviter_email, dept_name in rows]

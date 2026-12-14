@@ -38,8 +38,14 @@ export type SourceStatus =
 export interface Source {
   id: string
   title: string
+  documentName?: string
   version: string
-  status: SourceStatus
+  collectionName?: string
+  pageNumber?: number | null
+  snippet?: string
+  documentId?: string
+  documentVersionId?: string
+  status?: SourceStatus
 }
 
 export interface SuggestedPrompt {

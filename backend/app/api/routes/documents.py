@@ -44,7 +44,7 @@ from app.schemas.document import (
     DocumentVersionResponse,
 )
 from app.schemas.document_chunk import DocumentChunkListResponse
-from app.services import document_service, processing_service
+from app.services import collection_service, document_service, processing_service
 
 
 router = APIRouter(
@@ -111,8 +111,17 @@ def list_documents(
     Ordinary members see only published documents. Document managers see all.
     Requires documents.view permission.
     """
-    can_manage = check_user_permission(db, current_membership, "documents.manage")
+    can_manage = (
+        check_user_permission(db, current_membership, "documents.manage")
+        or check_user_permission(db, current_membership, "organization.manage")
+    )
     only_published = not can_manage
+
+    accessible_collection_ids = None
+    if not can_manage:
+        accessible_collection_ids = collection_service.get_accessible_collection_ids(
+            db, current_membership
+        )
 
     return document_service.list_documents(
         db=db,
@@ -123,6 +132,7 @@ def list_documents(
         skip=skip,
         limit=limit,
         only_published=only_published,
+        accessible_collection_ids=accessible_collection_ids,
     )
 
 
@@ -231,7 +241,28 @@ def get_document(
         organization_id=current_membership.organization_id,
         document_id=document_id,
     )
-    return document_service._to_document_response(doc)
+    can_manage = (
+        check_user_permission(db, current_membership, "documents.manage")
+        or check_user_permission(db, current_membership, "organization.manage")
+    )
+    can_review = (
+        check_user_permission(db, current_membership, "documents.review")
+        or check_user_permission(db, current_membership, "documents.approve")
+    )
+    is_owner = (
+        doc.created_by_user_id == current_membership.user_id
+        and check_user_permission(db, current_membership, "documents.upload")
+    )
+    has_privileged_access = can_manage or can_review or is_owner
+
+    if not can_manage and not is_owner:
+        if not collection_service.is_collection_accessible(db, current_membership, doc.collection_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have access to the collection containing this document.",
+            )
+
+    return document_service._to_document_response(doc, for_privileged=has_privileged_access)
 
 
 @router.patch(
@@ -271,6 +302,7 @@ def update_document(
         organization_id=current_membership.organization_id,
         document_id=document_id,
         update_data=payload,
+        current_user_id=current_membership.user_id,
     )
     return DocumentMutationResponse(
         message="Document updated successfully.",
@@ -353,6 +385,7 @@ def archive_document(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
+        current_user_id=current_membership.user_id,
     )
     return DocumentArchiveResponse(
         message="Document archived successfully.",
@@ -381,6 +414,7 @@ def restore_document(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
+        current_user_id=current_membership.user_id,
     )
     return DocumentArchiveResponse(
         message="Document restored successfully.",
@@ -439,6 +473,7 @@ def delete_document(
         db=db,
         organization_id=current_membership.organization_id,
         document_id=document_id,
+        current_user_id=current_membership.user_id,
     )
     return {
         "message": "Document deleted successfully.",
@@ -488,6 +523,13 @@ def get_document_content(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Document not found or content not published.",
         )
+
+    if not has_privileged_access:
+        if not collection_service.is_collection_accessible(db, current_membership, doc.collection_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have access to the collection containing this document.",
+            )
 
     if download:
         if not check_user_permission(db, current_membership, "documents.download"):
