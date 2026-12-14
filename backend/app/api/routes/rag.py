@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, require_permission
 from app.db.session import get_db
+from app.models.ai_usage_event import AIOperationType
 from app.models.organization_membership import OrganizationMembership
 from app.models.user import User
 from app.schemas.rag import RAGQueryRequest, RAGQueryResponse
+from app.services.ai_usage_service import AIUsageContext
 from app.services.rag.service import RAGService
 
 logger = logging.getLogger(__name__)
@@ -50,4 +52,5 @@ def ask_organizational_knowledge(
         organization_id=organization_id,
         user_id=current_user.id,
         request=payload,
+        usage_context=AIUsageContext(operation_type=AIOperationType.RAG_QUERY),
     )

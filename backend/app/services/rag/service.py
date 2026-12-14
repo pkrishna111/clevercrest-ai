@@ -20,12 +20,18 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.models.ai_usage_event import AIOperationType, AIUsageStatus
 from app.schemas.rag import (
     RAGQueryRequest,
     RAGQueryResponse,
     RAGSourceCitation,
 )
 from app.schemas.retrieval import KnowledgeRetrievalRequest
+from app.services.ai_usage_service import (
+    AIUsageContext,
+    classify_error_code,
+    record_ai_usage_event,
+)
 from app.services.rag.base import BaseLLMProvider, LLMGenerationRequest
 from app.services.rag.exceptions import (
     LLMProviderConfigurationError,
@@ -91,6 +97,90 @@ class RAGService:
                 or "meta-llama/llama-3.1-8b-instruct:free"
             )
 
+    def _resolve_provider_name(self) -> str:
+        provider_label = getattr(self.llm_provider, "provider_name", None)
+        if isinstance(provider_label, str) and provider_label.strip():
+            return provider_label.strip().lower()
+        configured = getattr(settings, "llm_provider", None)
+        if isinstance(configured, str) and configured.strip():
+            return configured.strip().lower()
+        return "unknown"
+
+    def _build_llm_telemetry(
+        self,
+        *,
+        operation_type: str,
+        llm_res: Any,
+        llm_elapsed_ms: int,
+    ) -> dict[str, Any]:
+        res_provider = getattr(llm_res, "provider_name", None)
+        provider = (
+            res_provider.strip().lower()
+            if isinstance(res_provider, str) and res_provider.strip()
+            else self._resolve_provider_name()
+        )
+        res_model = getattr(llm_res, "model_name", None)
+        model_name = (
+            res_model.strip()
+            if isinstance(res_model, str) and res_model.strip()
+            else self._get_model_name()
+        )
+        res_req_id = getattr(llm_res, "provider_request_id", None)
+        provider_request_id = (
+            res_req_id.strip()
+            if isinstance(res_req_id, str) and res_req_id.strip()
+            else None
+        )
+        raw_usage = getattr(llm_res, "token_usage", None)
+        token_usage = raw_usage if isinstance(raw_usage, dict) else None
+        res_latency = getattr(llm_res, "latency_ms", None)
+        latency_ms = (
+            res_latency
+            if isinstance(res_latency, int) and not isinstance(res_latency, bool)
+            else max(0, int(llm_elapsed_ms))
+        )
+        return {
+            "operation_type": operation_type,
+            "provider": provider,
+            "model_name": model_name,
+            "provider_request_id": provider_request_id,
+            "token_usage": token_usage,
+            "latency_ms": latency_ms,
+        }
+
+    def _record_usage_attempt(
+        self,
+        *,
+        db: Session | None,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID | None,
+        operation_type: str,
+        status_value: str,
+        provider: str,
+        model_name: str,
+        provider_request_id: str | None = None,
+        error_code: str | None = None,
+        token_usage: dict[str, Any] | None = None,
+        latency_ms: int | None = None,
+        usage_context: AIUsageContext | None = None,
+    ) -> None:
+        record_ai_usage_event(
+            caller_db=db,
+            organization_id=organization_id,
+            user_id=user_id,
+            operation_type=operation_type,
+            status_value=status_value,
+            provider=provider,
+            model_name=model_name,
+            provider_request_id=provider_request_id,
+            error_code=error_code,
+            token_usage=token_usage,
+            latency_ms=latency_ms,
+            conversation_id=usage_context.conversation_id if usage_context else None,
+            message_id=usage_context.message_id if usage_context else None,
+            idempotency_key=usage_context.idempotency_key if usage_context else None,
+        )
+
     def answer_question(
         self,
         db: Session,
@@ -98,6 +188,7 @@ class RAGService:
         user_id: uuid.UUID,
         request: RAGQueryRequest,
         conversation_history: list[dict[str, str]] | None = None,
+        usage_context: AIUsageContext | None = None,
     ) -> RAGQueryResponse:
         """Answer a user question grounded in authorized organizational knowledge.
 
@@ -139,6 +230,12 @@ class RAGService:
             request=retrieval_req,
         )
 
+        effective_usage = (
+            usage_context
+            if usage_context is not None
+            else AIUsageContext(operation_type=AIOperationType.RAG_QUERY)
+        )
+
         # 2. Check context sufficiency
         if not retrieval_response.hits or retrieval_response.total_hits == 0:
             if request.allow_general_knowledge:
@@ -147,6 +244,9 @@ class RAGService:
                     conversation_history=conversation_history,
                     start_time=start_time,
                     organization_id=organization_id,
+                    db=db,
+                    user_id=user_id,
+                    usage_context=effective_usage,
                 )
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
             return RAGQueryResponse(
@@ -215,8 +315,10 @@ class RAGService:
             temperature=settings.llm_temperature,
         )
 
+        llm_start = time.perf_counter()
         try:
             llm_res = self.llm_provider.generate(llm_req)
+            llm_elapsed_ms = max(0, int((time.perf_counter() - llm_start) * 1000))
             generated_answer = llm_res.content.strip()
             finish_reason = getattr(llm_res, "finish_reason", "stop")
             if finish_reason == "length":
@@ -224,30 +326,90 @@ class RAGService:
                 if not generated_answer.endswith("..."):
                     generated_answer += "\n\n*(Note: This response reached the maximum output length limit.)*"
         except LLMProviderConfigurationError as exc:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=effective_usage.operation_type,
+                status_value=AIUsageStatus.FAILED,
+                provider=self._resolve_provider_name(),
+                model_name=self._get_model_name(),
+                error_code=classify_error_code(exc),
+                latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                usage_context=effective_usage,
+            )
             logger.error("LLM provider misconfigured for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(exc) if settings.debug else "AI generation service is not properly configured.",
             ) from exc
         except LLMTimeoutError as exc:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=effective_usage.operation_type,
+                status_value=AIUsageStatus.FAILED,
+                provider=self._resolve_provider_name(),
+                model_name=self._get_model_name(),
+                error_code=classify_error_code(exc),
+                latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                usage_context=effective_usage,
+            )
             logger.error("LLM generation timed out for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
                 detail="AI service timed out while generating response. Please try again.",
             ) from exc
         except LLMRateLimitError as exc:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=effective_usage.operation_type,
+                status_value=AIUsageStatus.FAILED,
+                provider=self._resolve_provider_name(),
+                model_name=self._get_model_name(),
+                error_code=classify_error_code(exc),
+                latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                usage_context=effective_usage,
+            )
             logger.error("LLM rate limit reached for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="AI service request limit exceeded. Please retry in a few moments.",
             ) from exc
         except (LLMProviderError, LLMResponseMalformedError) as exc:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=effective_usage.operation_type,
+                status_value=AIUsageStatus.FAILED,
+                provider=self._resolve_provider_name(),
+                model_name=self._get_model_name(),
+                error_code=classify_error_code(exc),
+                latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                usage_context=effective_usage,
+            )
             logger.error("LLM provider error for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="AI generation service temporarily unavailable.",
             ) from exc
         except Exception as exc:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=effective_usage.operation_type,
+                status_value=AIUsageStatus.FAILED,
+                provider=self._resolve_provider_name(),
+                model_name=self._get_model_name(),
+                error_code=classify_error_code(exc),
+                latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                usage_context=effective_usage,
+            )
             logger.error("Unexpected error in RAG generation for org %s: %s", organization_id, exc, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -346,6 +508,39 @@ class RAGService:
                 response_mode = "grounded"
                 context_utilized = True
 
+        resolved_operation = effective_usage.operation_type
+        if resolved_operation in (
+            AIOperationType.CHAT_GROUNDED,
+            AIOperationType.CHAT_GENERAL_KNOWLEDGE,
+        ):
+            resolved_operation = (
+                AIOperationType.CHAT_GENERAL_KNOWLEDGE
+                if response_mode == "general_knowledge"
+                else AIOperationType.CHAT_GROUNDED
+            )
+
+        telemetry = self._build_llm_telemetry(
+            operation_type=resolved_operation,
+            llm_res=llm_res,
+            llm_elapsed_ms=llm_elapsed_ms,
+        )
+        if effective_usage.defer_success_recording:
+            effective_usage.captured_telemetry = telemetry
+        else:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=resolved_operation,
+                status_value=AIUsageStatus.SUCCESS,
+                provider=telemetry["provider"],
+                model_name=telemetry["model_name"],
+                provider_request_id=telemetry["provider_request_id"],
+                token_usage=telemetry["token_usage"],
+                latency_ms=telemetry["latency_ms"],
+                usage_context=effective_usage,
+            )
+
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
         return RAGQueryResponse(
@@ -365,6 +560,9 @@ class RAGService:
         conversation_history: list[dict[str, str]] | None,
         start_time: float,
         organization_id: uuid.UUID,
+        db: Session | None = None,
+        user_id: uuid.UUID | None = None,
+        usage_context: AIUsageContext | None = None,
     ) -> RAGQueryResponse:
         """Generate an Option C general knowledge fallback answer when no relevant organizational documents exist."""
         system_prompt = self.prompt_builder.build_general_knowledge_system_prompt()
@@ -394,8 +592,20 @@ class RAGService:
             temperature=settings.llm_temperature,
         )
 
+        resolved_operation = AIOperationType.RAG_QUERY
+        if usage_context is not None:
+            if usage_context.operation_type in (
+                AIOperationType.CHAT_GROUNDED,
+                AIOperationType.CHAT_GENERAL_KNOWLEDGE,
+            ):
+                resolved_operation = AIOperationType.CHAT_GENERAL_KNOWLEDGE
+            else:
+                resolved_operation = usage_context.operation_type
+
+        llm_start = time.perf_counter()
         try:
             llm_res = self.llm_provider.generate(llm_req)
+            llm_elapsed_ms = max(0, int((time.perf_counter() - llm_start) * 1000))
             generated_answer = llm_res.content.strip()
             finish_reason = getattr(llm_res, "finish_reason", "stop")
             if finish_reason == "length":
@@ -403,30 +613,95 @@ class RAGService:
                 if not generated_answer.endswith("..."):
                     generated_answer += "\n\n*(Note: This response reached the maximum output length limit.)*"
         except LLMProviderConfigurationError as exc:
+            if db is not None:
+                self._record_usage_attempt(
+                    db=db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=resolved_operation,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self._resolve_provider_name(),
+                    model_name=self._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    usage_context=usage_context,
+                )
             logger.error("LLM provider misconfigured for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(exc) if settings.debug else "AI generation service is not properly configured.",
             ) from exc
         except LLMTimeoutError as exc:
+            if db is not None:
+                self._record_usage_attempt(
+                    db=db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=resolved_operation,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self._resolve_provider_name(),
+                    model_name=self._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    usage_context=usage_context,
+                )
             logger.error("LLM generation timed out for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
                 detail="AI service timed out while generating response. Please try again.",
             ) from exc
         except LLMRateLimitError as exc:
+            if db is not None:
+                self._record_usage_attempt(
+                    db=db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=resolved_operation,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self._resolve_provider_name(),
+                    model_name=self._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    usage_context=usage_context,
+                )
             logger.error("LLM rate limit reached for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="AI service request limit exceeded. Please retry in a few moments.",
             ) from exc
         except (LLMProviderError, LLMResponseMalformedError) as exc:
+            if db is not None:
+                self._record_usage_attempt(
+                    db=db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=resolved_operation,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self._resolve_provider_name(),
+                    model_name=self._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    usage_context=usage_context,
+                )
             logger.error("LLM provider error for org %s: %s", organization_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="AI generation service temporarily unavailable.",
             ) from exc
         except Exception as exc:
+            if db is not None:
+                self._record_usage_attempt(
+                    db=db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=resolved_operation,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self._resolve_provider_name(),
+                    model_name=self._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    usage_context=usage_context,
+                )
             logger.error("Unexpected error in general knowledge generation for org %s: %s", organization_id, exc, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -448,6 +723,28 @@ class RAGService:
                 )
             else:
                 generated_answer = f"{CANONICAL_GENERAL_DISCLAIMER}\n\n{generated_answer}"
+
+        telemetry = self._build_llm_telemetry(
+            operation_type=resolved_operation,
+            llm_res=llm_res,
+            llm_elapsed_ms=llm_elapsed_ms,
+        )
+        if usage_context is not None and usage_context.defer_success_recording:
+            usage_context.captured_telemetry = telemetry
+        elif db is not None:
+            self._record_usage_attempt(
+                db=db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=resolved_operation,
+                status_value=AIUsageStatus.SUCCESS,
+                provider=telemetry["provider"],
+                model_name=telemetry["model_name"],
+                provider_request_id=telemetry["provider_request_id"],
+                token_usage=telemetry["token_usage"],
+                latency_ms=telemetry["latency_ms"],
+                usage_context=usage_context,
+            )
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 

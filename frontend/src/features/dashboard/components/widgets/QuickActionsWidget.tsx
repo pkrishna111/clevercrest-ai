@@ -11,6 +11,7 @@ import {
   Users,
   Building2,
   Settings,
+  BarChart3,
 } from 'lucide-react'
 import { routePaths } from '../../../../app/router/routes'
 import type { DashboardPermissions } from '../../types'
@@ -109,6 +110,14 @@ export function QuickActionsWidget({ permissions }: QuickActionsWidgetProps) {
       icon: <Settings size={15} />,
       variant: 'secondary',
       visible: permissions.canAccessSettings,
+    },
+    {
+      id: 'ai-analytics',
+      label: 'AI Analytics',
+      to: routePaths.aiAnalytics,
+      icon: <BarChart3 size={15} />,
+      variant: 'secondary',
+      visible: permissions.isOwner,
     },
   ]
 

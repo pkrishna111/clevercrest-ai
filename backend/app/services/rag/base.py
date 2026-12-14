@@ -25,6 +25,9 @@ class LLMGenerationResponse:
     model_name: str
     token_usage: dict[str, int] = field(default_factory=dict)
     finish_reason: str = "stop"
+    provider_name: str | None = None
+    provider_request_id: str | None = None
+    latency_ms: int | None = None
 
 
 class BaseLLMProvider(ABC):

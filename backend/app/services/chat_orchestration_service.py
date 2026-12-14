@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import hashlib
 import logging
 import re
+import time
 from typing import Any
 import uuid
 
@@ -22,6 +23,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.models.ai_usage_event import AIOperationType, AIUsageStatus
 
 from app.models.chat_turn import ChatTurnIdempotency, ChatTurnStatus
 from app.models.collection import Collection, CollectionStatus
@@ -41,6 +44,11 @@ from app.models.role_permission import RolePermission
 from app.schemas.chat import ChatMessageRequest, ChatMessageResponse
 from app.schemas.message import MessageCreate, MessageResponse
 from app.schemas.rag import RAGQueryRequest, RAGSourceCitation
+from app.services.ai_usage_service import (
+    AIUsageContext,
+    classify_error_code,
+    record_ai_usage_event,
+)
 from app.services.conversation_service import ConversationService
 from app.services.message_service import MessageService
 from app.services.rag.base import LLMGenerationRequest
@@ -433,6 +441,12 @@ class ChatOrchestrationService:
             allow_general_knowledge=True,
         )
 
+        rag_usage_ctx = AIUsageContext(
+            operation_type=AIOperationType.CHAT_GROUNDED,
+            conversation_id=conversation.id,
+            idempotency_key=idempotency_key,
+            defer_success_recording=True,
+        )
         try:
             rag_response = self.rag_service.answer_question(
                 db=self.db,
@@ -440,6 +454,7 @@ class ChatOrchestrationService:
                 user_id=user_id,
                 request=rag_query,
                 conversation_history=conversation_history,
+                usage_context=rag_usage_ctx,
             )
         except Exception:
             # If generation fails (timeout, rate limit, provider error), the user message
@@ -466,6 +481,24 @@ class ChatOrchestrationService:
             sources=sources_payload if sources_payload else None,
         )
 
+        if rag_usage_ctx.captured_telemetry is not None:
+            telemetry = rag_usage_ctx.captured_telemetry
+            record_ai_usage_event(
+                caller_db=self.db,
+                organization_id=organization_id,
+                user_id=user_id,
+                operation_type=telemetry["operation_type"],
+                status_value=AIUsageStatus.SUCCESS,
+                provider=telemetry["provider"],
+                model_name=telemetry["model_name"],
+                provider_request_id=telemetry["provider_request_id"],
+                token_usage=telemetry["token_usage"],
+                latency_ms=telemetry["latency_ms"],
+                conversation_id=conversation.id,
+                message_id=assistant_msg.id,
+                idempotency_key=idempotency_key,
+            )
+
         # 6. Mark idempotency turn as completed
         try:
             turn_record.assistant_message_id = assistant_msg.id
@@ -487,6 +520,10 @@ class ChatOrchestrationService:
                 new_title = self._generate_conversation_title(
                     user_question=request.message,
                     assistant_answer=rag_response.answer,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    conversation_id=conversation.id,
+                    idempotency_key=idempotency_key,
                 )
                 if new_title and new_title != DEFAULT_CONVERSATION_TITLE:
                     conversation.title = new_title[:MAX_CONVERSATION_TITLE_LENGTH]
@@ -524,8 +561,14 @@ class ChatOrchestrationService:
         self,
         user_question: str,
         assistant_answer: str,
+        *,
+        organization_id: uuid.UUID | None = None,
+        user_id: uuid.UUID | None = None,
+        conversation_id: uuid.UUID | None = None,
+        idempotency_key: str | None = None,
     ) -> str:
         """Generate a concise 3-5 word conversation title using active LLM provider with deterministic fallback."""
+        llm_start = time.perf_counter()
         try:
             prompt = (
                 f"Generate a concise 3-5 word title summarizing this conversation topic. "
@@ -541,6 +584,50 @@ class ChatOrchestrationService:
                 temperature=0.0,
             )
             llm_res = self.rag_service.llm_provider.generate(llm_req)
+            llm_elapsed_ms = max(0, int((time.perf_counter() - llm_start) * 1000))
+
+            if organization_id is not None:
+                res_provider = getattr(llm_res, "provider_name", None)
+                provider = (
+                    res_provider.strip().lower()
+                    if isinstance(res_provider, str) and res_provider.strip()
+                    else self.rag_service._resolve_provider_name()
+                )
+                res_model = getattr(llm_res, "model_name", None)
+                model_name = (
+                    res_model.strip()
+                    if isinstance(res_model, str) and res_model.strip()
+                    else self.rag_service._get_model_name()
+                )
+                res_req_id = getattr(llm_res, "provider_request_id", None)
+                provider_request_id = (
+                    res_req_id.strip()
+                    if isinstance(res_req_id, str) and res_req_id.strip()
+                    else None
+                )
+                raw_usage = getattr(llm_res, "token_usage", None)
+                token_usage = raw_usage if isinstance(raw_usage, dict) else None
+                res_latency = getattr(llm_res, "latency_ms", None)
+                latency_ms = (
+                    res_latency
+                    if isinstance(res_latency, int) and not isinstance(res_latency, bool)
+                    else llm_elapsed_ms
+                )
+                record_ai_usage_event(
+                    caller_db=self.db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=AIOperationType.CONVERSATION_TITLE,
+                    status_value=AIUsageStatus.SUCCESS,
+                    provider=provider,
+                    model_name=model_name,
+                    provider_request_id=provider_request_id,
+                    token_usage=token_usage,
+                    latency_ms=latency_ms,
+                    conversation_id=conversation_id,
+                    idempotency_key=idempotency_key,
+                )
+
             candidate = llm_res.content.strip().strip('"\'`*#.')
             candidate = re.sub(r"^Title:\s*", "", candidate, flags=re.IGNORECASE).strip()
             if (
@@ -550,6 +637,20 @@ class ChatOrchestrationService:
             ):
                 return candidate
         except Exception as exc:
+            if organization_id is not None:
+                record_ai_usage_event(
+                    caller_db=self.db,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                    operation_type=AIOperationType.CONVERSATION_TITLE,
+                    status_value=AIUsageStatus.FAILED,
+                    provider=self.rag_service._resolve_provider_name(),
+                    model_name=self.rag_service._get_model_name(),
+                    error_code=classify_error_code(exc),
+                    latency_ms=max(0, int((time.perf_counter() - llm_start) * 1000)),
+                    conversation_id=conversation_id,
+                    idempotency_key=idempotency_key,
+                )
             logger.info("LLM auto-title generation fallback used: %s", exc)
 
         return self._deterministic_title(user_question)

@@ -1,4 +1,11 @@
 from app.models.access_request import AccessRequest, AccessRequestStatus
+from app.models.ai_usage_event import (
+    AICostStatus,
+    AIOperationType,
+    AIUsageEvent,
+    AIUsageSource,
+    AIUsageStatus,
+)
 from app.models.audit_log import AuditLog
 from app.models.collection import Collection, CollectionStatus, CollectionVisibility
 from app.models.collection_share import CollectionDepartmentShare
@@ -43,6 +50,11 @@ from app.models.role_permission import RolePermission
 from app.models.user import User
 
 __all__ = [
+    "AICostStatus",
+    "AIOperationType",
+    "AIUsageEvent",
+    "AIUsageSource",
+    "AIUsageStatus",
     "AccessRequest",
     "AccessRequestStatus",
     "AuditLog",

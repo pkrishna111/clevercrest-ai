@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { RequireAuth } from '../auth/RequireAuth'
+import { RequireOwner } from '../auth/RequireOwner'
 import { RequirePermission } from '../auth/RequirePermission'
 import {
   AuthenticatedLayout,
@@ -12,6 +13,7 @@ import { ApprovalQueuePage } from '../../features/approval-queue/ApprovalQueuePa
 import { ApprovalReviewPage } from '../../features/approval-queue/ApprovalReviewPage'
 import { ProcessingJobsPage } from '../../features/processing-jobs/ProcessingJobsPage'
 import { AuditLogsPage } from '../../features/audit-logs/AuditLogsPage'
+import { AIAnalyticsPage } from '../../features/ai-analytics/AIAnalyticsPage'
 import { NotificationsPage } from '../../features/notifications/NotificationsPage'
 import { AIAssistantPage } from '../../features/ai-assistant/AIAssistantPage'
 import { MembersPage } from '../../features/members/MembersPage'
@@ -62,6 +64,7 @@ export function AppRouter() {
       <Route path={routePaths.accessRequests.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['collections.view', 'documents.view', 'collections.manage', 'organization.manage']}><AccessRequestsPage /></RequirePermission>} />
       <Route path={routePaths.notifications.replace(`${routePaths.app}/`, '')} element={<NotificationsPage />} />
       <Route path={routePaths.auditLogs.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['audit_logs.view']}><AuditLogsPage /></RequirePermission>} />
+      <Route path={routePaths.aiAnalytics.replace(`${routePaths.app}/`, '')} element={<RequireOwner><AIAnalyticsPage /></RequireOwner>} />
       <Route path={routePaths.settings.replace(`${routePaths.app}/`, '')} element={<RequirePermission permissions={['settings.view', 'settings.manage', 'organization.view']}><SettingsPage /></RequirePermission>} />
     </Route>
     <Route path="*" element={<Navigate to={routePaths.app} replace />} />

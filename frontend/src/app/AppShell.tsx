@@ -25,6 +25,7 @@ import {
   UserCheck,
   Bell,
   ScrollText,
+  BarChart3,
   Settings,
   Menu,
   X,
@@ -86,6 +87,8 @@ function getNavIcon(path: string): ReactElement | null {
       return <Bell size={18} strokeWidth={2} />
     case routePaths.auditLogs:
       return <ScrollText size={18} strokeWidth={2} />
+    case routePaths.aiAnalytics:
+      return <BarChart3 size={18} strokeWidth={2} />
     case routePaths.settings:
       return <Settings size={18} strokeWidth={2} />
     default:
@@ -94,6 +97,9 @@ function getNavIcon(path: string): ReactElement | null {
 }
 
 function isNavAllowed(path: string, activeOrg: OrganizationMembershipSummary | null): boolean {
+  if (path === routePaths.aiAnalytics) {
+    return Boolean(activeOrg?.role_is_system && activeOrg?.role_name === 'owner')
+  }
   if (!activeOrg) return true
   const required = navItemPermissions[path]
   if (!required || required.length === 0) return true
@@ -199,7 +205,7 @@ export function AppShell({ children }: PropsWithChildren) {
       }
       if (item.eyebrow !== lastGroup) {
         elements.push(
-          <li className="navigation-group" key={`group-${item.eyebrow}`}>
+          <li className="navigation-group" key={`group-${item.eyebrow}-${item.path}`}>
             <span className="navigation-group-label">{item.eyebrow}</span>
           </li>
         )

@@ -10,6 +10,7 @@ Provides enterprise integration with OpenRouter's unified LLM API gateway:
 
 import json
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -117,6 +118,7 @@ class OpenRouterLLMProvider(BaseLLMProvider):
         if request.stop_sequences:
             payload["stop"] = request.stop_sequences
 
+        call_start = time.perf_counter()
         try:
             with httpx.Client(timeout=self._timeout_seconds) as client:
                 response = client.post(endpoint, json=payload, headers=headers)
@@ -194,10 +196,20 @@ class OpenRouterLLMProvider(BaseLLMProvider):
 
         finish_reason = first_choice.get("finish_reason") or "stop"
         resolved_model = data.get("model") or self.model_name
+        latency_ms = max(0, int(round((time.perf_counter() - call_start) * 1000)))
+        raw_id = data.get("id")
+        provider_request_id = (
+            raw_id.strip()
+            if isinstance(raw_id, str) and raw_id.strip()
+            else response.headers.get("x-request-id")
+        )
 
         return LLMGenerationResponse(
             content=content,
             model_name=resolved_model,
             token_usage=token_usage,
             finish_reason=str(finish_reason),
+            provider_name=self.provider_name,
+            provider_request_id=provider_request_id,
+            latency_ms=latency_ms,
         )

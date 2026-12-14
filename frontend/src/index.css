@@ -8,6 +8,7 @@
 @import './styles/settings.css';
 @import './styles/dashboard.css';
 @import './styles/ai-assistant.css';
+@import './styles/ai-analytics.css';
 @import './styles/collections.css';
 @import './styles/documents.css';
 @import './styles/approval-queue.css';

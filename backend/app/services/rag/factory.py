@@ -84,6 +84,7 @@ def get_llm_provider(provider_type: str | None = None) -> BaseLLMProvider:
             base_url=base_url,
             model_name=settings.llm_model_name or "gpt-4o-mini",
             timeout_seconds=float(settings.llm_timeout_seconds),
+            provider_label="openai",
         )
     elif resolved_type == "gemini":
         base_url = (
@@ -99,6 +100,7 @@ def get_llm_provider(provider_type: str | None = None) -> BaseLLMProvider:
             base_url=base_url,
             model_name=settings.llm_model_name or "gemini-1.5-flash",
             timeout_seconds=float(settings.llm_timeout_seconds),
+            provider_label="gemini",
         )
     elif resolved_type in ("http", "rest"):
         if not settings.llm_api_base_url:

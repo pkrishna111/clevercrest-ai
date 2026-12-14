@@ -5,6 +5,7 @@ Supports configurable failure simulation: timeouts, rate limits, server errors, 
 """
 
 import re
+import time
 from typing import Any
 
 from app.services.rag.base import (
@@ -54,6 +55,7 @@ class DeterministicTestLLMProvider(BaseLLMProvider):
 
     def generate(self, request: LLMGenerationRequest) -> LLMGenerationResponse:
         """Execute deterministic generation or trigger configured failure simulation."""
+        call_start = time.perf_counter()
         self.recorded_requests.append(request)
 
         # 1. Failure simulation hooks
@@ -68,11 +70,15 @@ class DeterministicTestLLMProvider(BaseLLMProvider):
 
         # 2. Check for configured default answer
         if self.default_answer is not None:
+            latency_ms = max(0, int(round((time.perf_counter() - call_start) * 1000)))
             return LLMGenerationResponse(
                 content=self.default_answer,
                 model_name=self.model_name,
                 token_usage={"prompt_tokens": 120, "completion_tokens": 40, "total_tokens": 160},
                 finish_reason="stop",
+                provider_name=self.provider_name,
+                provider_request_id=None,
+                latency_ms=latency_ms,
             )
 
         # 3. Grounded synthesis logic:
@@ -94,6 +100,7 @@ class DeterministicTestLLMProvider(BaseLLMProvider):
             else:
                 generated_text = "Based on verified organizational knowledge, the requested procedures are documented and active [1]."
 
+        latency_ms = max(0, int(round((time.perf_counter() - call_start) * 1000)))
         return LLMGenerationResponse(
             content=generated_text,
             model_name=self.model_name,
@@ -103,4 +110,7 @@ class DeterministicTestLLMProvider(BaseLLMProvider):
                 "total_tokens": max(15, (len(request.prompt) + len(generated_text)) // 4),
             },
             finish_reason="stop",
+            provider_name=self.provider_name,
+            provider_request_id=None,
+            latency_ms=latency_ms,
         )

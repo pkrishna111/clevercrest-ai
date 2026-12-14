@@ -23,6 +23,7 @@ from app.api.routes.audit_logs import router as audit_logs_router
 from app.api.routes.notifications import router as notifications_router
 from app.api.routes.search import router as search_router
 from app.api.routes.dashboard import router as dashboard_router
+from app.api.routes.ai_analytics import router as ai_analytics_router
 from app.core.config import settings
 from app.db.session import engine
 
@@ -64,6 +65,7 @@ app.include_router(audit_logs_router)
 app.include_router(notifications_router)
 app.include_router(search_router)
 app.include_router(dashboard_router)
+app.include_router(ai_analytics_router)
 
 
 

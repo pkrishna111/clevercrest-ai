@@ -5,6 +5,7 @@ Enforces timeout protection, error sanitization, and structured failure contract
 """
 
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -34,15 +35,17 @@ class HTTPLLMProvider(BaseLLMProvider):
         base_url: str | None = None,
         model_name: str | None = None,
         timeout_seconds: float | None = None,
+        provider_label: str | None = None,
     ) -> None:
         self._api_key = api_key or settings.llm_api_key
         self._base_url = (base_url or settings.llm_api_base_url or "https://api.openai.com/v1").rstrip("/")
         self._model_name = model_name or settings.llm_model_name
         self._timeout_seconds = timeout_seconds or float(settings.llm_timeout_seconds)
+        self._provider_name = (provider_label or "http").lower().strip() or "http"
 
     @property
     def provider_name(self) -> str:
-        return "http"
+        return self._provider_name
 
     @property
     def model_name(self) -> str:
@@ -79,6 +82,7 @@ class HTTPLLMProvider(BaseLLMProvider):
         if request.stop_sequences:
             payload["stop"] = request.stop_sequences
 
+        call_start = time.perf_counter()
         try:
             with httpx.Client(timeout=self._timeout_seconds) as client:
                 response = client.post(endpoint, json=payload, headers=headers)
@@ -106,18 +110,30 @@ class HTTPLLMProvider(BaseLLMProvider):
                 if not content:
                     raise LLMResponseMalformedError("Upstream LLM returned empty message content.")
 
-                usage = data.get("usage", {})
-                token_usage = {
-                    "prompt_tokens": usage.get("prompt_tokens", 0),
-                    "completion_tokens": usage.get("completion_tokens", 0),
-                    "total_tokens": usage.get("total_tokens", 0),
-                }
+                usage = data.get("usage")
+                token_usage: dict[str, int] = {}
+                if isinstance(usage, dict):
+                    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                        val = usage.get(key)
+                        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+                            token_usage[key] = val
+
+                latency_ms = max(0, int(round((time.perf_counter() - call_start) * 1000)))
+                raw_id = data.get("id")
+                provider_request_id = (
+                    raw_id.strip()
+                    if isinstance(raw_id, str) and raw_id.strip()
+                    else response.headers.get("x-request-id")
+                )
 
                 return LLMGenerationResponse(
                     content=content,
                     model_name=data.get("model", self.model_name),
                     token_usage=token_usage,
                     finish_reason=first_choice.get("finish_reason", "stop"),
+                    provider_name=self.provider_name,
+                    provider_request_id=provider_request_id,
+                    latency_ms=latency_ms,
                 )
 
         except (httpx.TimeoutException, httpx.ReadTimeout, httpx.ConnectTimeout) as exc:

@@ -306,3 +306,33 @@ def check_user_permission(db: Session, membership: OrganizationMembership, permi
         return permission_name in SYSTEM_ROLE_PERMISSION_NAMES[role.name]
 
     return False
+
+
+def require_organization_owner(
+    current_membership: OrganizationMembership = Depends(
+        get_current_organization_membership
+    ),
+    db: Session = Depends(get_db),
+) -> OrganizationMembership:
+    """Require that the caller holds the active organization's system Owner role."""
+    if current_membership.organization_role_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the organization owner may access AI Analytics.",
+        )
+
+    owner_role_id = db.scalar(
+        select(OrganizationRole.id).where(
+            OrganizationRole.id == current_membership.organization_role_id,
+            OrganizationRole.organization_id == current_membership.organization_id,
+            OrganizationRole.name == "owner",
+            OrganizationRole.is_system.is_(True),
+        )
+    )
+    if owner_role_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the organization owner may access AI Analytics.",
+        )
+
+    return current_membership
